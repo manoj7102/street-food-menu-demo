@@ -1,0 +1,28 @@
+services:
+  # Keep the original hostname working during the URL migration.
+  - type: web
+    name: king-vadapav-legacy
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - fromGroup: king-vadapav-production
+
+  # A new service is required because Render hostnames cannot be renamed in place.
+  - type: web
+    name: king-vadapav
+    runtime: node
+    plan: free
+    region: singapore
+    branch: main
+    buildCommand: npm ci --include=dev && npm run build
+    startCommand: npm start
+    healthCheckPath: /api/health
+    autoDeployTrigger: checksPass
+    envVars:
+      - fromGroup: king-vadapav-production

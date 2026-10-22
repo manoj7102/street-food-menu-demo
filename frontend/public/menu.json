@@ -1,0 +1,298 @@
+[
+  {
+    "id": "garlic-vadapav",
+    "name": "Garlic Vadapav",
+    "price": 25,
+    "category": "vadapav",
+    "description": "Classic vada pav with a punchy garlic chutney.",
+    "image": "/assets/menu/garlic-vadapav.jpg"
+  },
+  {
+    "id": "cheese-vadapav",
+    "name": "Cheese Vadapav",
+    "price": 30,
+    "category": "vadapav",
+    "description": "A cheesy twist on the street-side favourite.",
+    "image": "/assets/menu/cheese-vadapav.jpg"
+  },
+  {
+    "id": "schezwan-vadapav",
+    "name": "Schezwan Vadapav",
+    "price": 25,
+    "category": "vadapav",
+    "description": "Vada pav with a spicy Schezwan kick.",
+    "image": "/assets/menu/schezwan-vadapav.jpg"
+  },
+  {
+    "id": "mexican-cheese-vadapav",
+    "name": "Mexican Cheese Vadapav",
+    "price": 55,
+    "category": "vadapav",
+    "description": "A street-food favourite with Mexican-style cheese.",
+    "image": "/assets/menu/mexican-cheese-vadapav.jpg"
+  },
+  {
+    "id": "mexican-vadapav",
+    "name": "Mexican Vadapav",
+    "price": 25,
+    "category": "vadapav",
+    "description": "A bold, Mexican-inspired vada pav.",
+    "image": "/assets/menu/mexican-vadapav.jpg"
+  },
+  {
+    "id": "garlic-cheese-vadapav",
+    "name": "Garlic Cheese Vadapav",
+    "price": 35,
+    "category": "vadapav",
+    "description": "Garlic chutney and cheese in a warm pav.",
+    "image": "/assets/menu/garlic-cheese-vadapav.jpg"
+  },
+  {
+    "id": "achari-vadapav",
+    "name": "Achari Vadapav",
+    "price": 25,
+    "category": "vadapav",
+    "description": "A tangy achari flavour in every bite.",
+    "image": "/assets/menu/achari-vadapav.jpg"
+  },
+  {
+    "id": "achari-cheese-vadapav",
+    "name": "Achari Cheese Vadapav",
+    "price": 40,
+    "category": "vadapav",
+    "description": "Tangy achari flavour with melted cheese.",
+    "image": "/assets/menu/achari-cheese-vadapav.jpg"
+  },
+  {
+    "id": "samosa-pav",
+    "name": "Samosa Pav",
+    "price": 25,
+    "category": "snacks",
+    "description": "A crisp samosa tucked into a soft pav.",
+    "image": "/assets/menu/samosa-pav.jpg"
+  },
+  {
+    "id": "butter-vadapav",
+    "name": "Butter Vadapav",
+    "price": 25,
+    "category": "vadapav",
+    "description": "A buttery take on the everyday favourite.",
+    "image": "/assets/menu/butter-vadapav.jpg"
+  },
+  {
+    "id": "butter-cheese-vadapav",
+    "name": "Butter Cheese Vadapav",
+    "price": 45,
+    "category": "vadapav",
+    "description": "Buttery pav, vada and a layer of cheese.",
+    "image": "/assets/menu/butter-cheese-vadapav.jpg"
+  },
+  {
+    "id": "schezwan-cheese-vadapav",
+    "name": "Schezwan Cheese Vadapav",
+    "price": 35,
+    "category": "vadapav",
+    "description": "Spicy Schezwan chutney with cheese.",
+    "image": "/assets/menu/schezwan-cheese-vadapav.jpg"
+  },
+  {
+    "id": "samosa-bhel",
+    "name": "Samosa Bhel",
+    "price": 35,
+    "category": "snacks",
+    "description": "A crunchy, tangy chaat topped with samosa.",
+    "image": "/assets/menu/samosa-bhel.jpg"
+  },
+  {
+    "id": "chatpata-cheese-vadapav",
+    "name": "Chatpata Cheese Vadapav",
+    "price": 55,
+    "category": "vadapav",
+    "description": "Chatpata flavours, vada pav and cheese.",
+    "image": "/assets/menu/chatpata-cheese-vadapav.jpg"
+  },
+  {
+    "id": "chatpata-vadapav",
+    "name": "Chatpata Vada Pav",
+    "price": 55,
+    "category": "vadapav",
+    "description": "A tangy, spicy spin on a Mumbai classic.",
+    "image": "/assets/menu/chatpata-vadapav.jpg"
+  },
+  {
+    "id": "junior-samosa",
+    "name": "Junior Samosa",
+    "price": 20,
+    "category": "snacks",
+    "description": "Little crisp samosas, perfect for a quick snack.",
+    "image": "/assets/menu/junior-samosa.jpg"
+  },
+  {
+    "id": "king-fries",
+    "name": "King Fries",
+    "price": 60,
+    "category": "snacks",
+    "description": "A generous serving of golden fries.",
+    "image": "/assets/menu/king-fries.jpg"
+  },
+  {
+    "id": "french-fries",
+    "name": "French Fries",
+    "price": 50,
+    "category": "snacks",
+    "description": "Crispy, golden and just right for sharing.",
+    "image": "/assets/menu/french-fries.jpg"
+  },
+  {
+    "id": "peri-peri-fries",
+    "name": "Peri Peri Fries",
+    "price": 55,
+    "category": "snacks",
+    "description": "Golden fries with a peri peri sprinkle.",
+    "image": "/assets/menu/peri-peri-fries.jpg"
+  },
+  {
+    "id": "kachori",
+    "name": "Kachori",
+    "price": 25,
+    "category": "snacks",
+    "description": "A crisp, savoury kachori for tea-time.",
+    "image": "/assets/menu/kachori.jpg"
+  },
+  {
+    "id": "cheese-kachori",
+    "name": "Cheese Kachori",
+    "price": 35,
+    "category": "snacks",
+    "description": "Kachori with a cheesy centre.",
+    "image": "/assets/menu/cheese-kachori.jpg"
+  },
+  {
+    "id": "sev-puri",
+    "name": "Sev Puri",
+    "price": 30,
+    "category": "snacks",
+    "description": "Crisp puris topped with sev and chutneys.",
+    "image": "/assets/menu/sev-puri.jpg"
+  },
+  {
+    "id": "lassi",
+    "name": "Lassi",
+    "price": 30,
+    "category": "drinks",
+    "description": "A cool, creamy glass of lassi.",
+    "image": "/assets/menu/lassi.jpg"
+  },
+  {
+    "id": "lassi-ice-cream",
+    "name": "Lassi with Ice Cream",
+    "price": 40,
+    "category": "drinks",
+    "description": "Chilled lassi with a scoop of ice cream.",
+    "image": "/assets/menu/lassi-ice-cream.jpg"
+  },
+  {
+    "id": "chaas",
+    "name": "Chass",
+    "price": 15,
+    "category": "drinks",
+    "description": "A refreshing glass of spiced buttermilk.",
+    "image": "/assets/menu/chaas.jpg"
+  },
+  {
+    "id": "lemon-krusher",
+    "name": "Lemon Krusher",
+    "price": 25,
+    "category": "drinks",
+    "description": "A zesty lemon cooler.",
+    "image": "/assets/menu/lemon-krusher.jpg"
+  },
+  {
+    "id": "cold-coffee",
+    "name": "Cold Coffee",
+    "price": 45,
+    "category": "drinks",
+    "description": "Cold, smooth and coffee-forward.",
+    "image": "/assets/menu/cold-coffee.jpg"
+  },
+  {
+    "id": "cold-coffee-ice-cream",
+    "name": "Cold Coffee with Ice Cream",
+    "price": 60,
+    "category": "drinks",
+    "description": "Cold coffee finished with ice cream.",
+    "image": "/assets/menu/cold-coffee-ice-cream.jpg"
+  },
+  {
+    "id": "banana-milk-shake",
+    "name": "Banana Milk Shake",
+    "price": 25,
+    "category": "drinks",
+    "description": "A creamy banana milk shake.",
+    "image": "/assets/menu/banana-milk-shake.jpg"
+  },
+  {
+    "id": "oreo-milk-shake",
+    "name": "Oreo Milk Shake",
+    "price": 50,
+    "category": "drinks",
+    "description": "A thick shake with chocolate-cookie flavour.",
+    "image": "/assets/menu/oreo-milk-shake.jpg"
+  },
+  {
+    "id": "veg-mayo",
+    "name": "Veg Mayo",
+    "price": 50,
+    "category": "sandwiches",
+    "description": "A toasted veg and mayo sandwich.",
+    "image": "/assets/menu/veg-mayo.jpg"
+  },
+  {
+    "id": "paneer-cheese-grill",
+    "name": "Paneer Cheese Grill",
+    "price": 90,
+    "category": "sandwiches",
+    "description": "A grilled sandwich with paneer and cheese.",
+    "image": "/assets/menu/paneer-cheese-grill.jpg"
+  },
+  {
+    "id": "veg-sandwich",
+    "name": "Veg Sandwich",
+    "price": 40,
+    "category": "sandwiches",
+    "description": "A fresh vegetable sandwich, grilled to order.",
+    "image": "/assets/menu/veg-sandwich.jpg"
+  },
+  {
+    "id": "pani-puri",
+    "name": "Pani Puri",
+    "price": 25,
+    "category": "snacks",
+    "description": "Crisp puris served with flavourful pani.",
+    "image": "/assets/menu/pani-puri.jpg"
+  },
+  {
+    "id": "bun-maska",
+    "name": "Bun Maska",
+    "price": 30,
+    "category": "snacks",
+    "description": "Soft bun with a generous layer of maska.",
+    "image": "/assets/menu/bun-maska.jpg"
+  },
+  {
+    "id": "tea",
+    "name": "Tea",
+    "price": 15,
+    "category": "drinks",
+    "description": "A warm cup of tea.",
+    "image": "/assets/menu/tea.jpg"
+  },
+  {
+    "id": "kanda-bhajiya",
+    "name": "Kanda Bhajiya",
+    "price": 40,
+    "category": "snacks",
+    "description": "Crispy onion bhajiya, served hot.",
+    "image": "/assets/menu/kanda-bhajiya.jpg"
+  }
+]

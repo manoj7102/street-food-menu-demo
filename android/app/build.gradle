@@ -1,0 +1,97 @@
+import java.net.URI
+
+plugins {
+    id "com.android.application"
+}
+
+def configuredWebOrigin = (findProperty("KING_VADAPAV_WEB_ORIGIN") ?: "https://king-vadapav.onrender.com")
+    .toString()
+    .replaceAll('/+$', '')
+def parsedWebOrigin
+try {
+    parsedWebOrigin = new URI(configuredWebOrigin)
+} catch (Exception error) {
+    throw new GradleException("KING_VADAPAV_WEB_ORIGIN must be a valid HTTPS origin.", error)
+}
+if (parsedWebOrigin.scheme != "https" || !parsedWebOrigin.host || parsedWebOrigin.rawUserInfo
+    || parsedWebOrigin.rawQuery || parsedWebOrigin.rawFragment
+    || (parsedWebOrigin.port != -1 && (parsedWebOrigin.port < 1 || parsedWebOrigin.port > 65535))
+    || (parsedWebOrigin.path && parsedWebOrigin.path != "/")) {
+    throw new GradleException("KING_VADAPAV_WEB_ORIGIN must be an HTTPS origin without credentials, a path, query, or fragment.")
+}
+
+android {
+    namespace "com.kingvadapav.app"
+    compileSdk 35
+    buildToolsVersion "35.0.0"
+
+    defaultConfig {
+        applicationId "com.kingvadapav.app"
+        minSdk 24
+        targetSdk 35
+        versionCode 1
+        versionName "1.0.0"
+        buildConfigField "String", "WEB_ORIGIN", "\"${configuredWebOrigin}\""
+    }
+
+    buildFeatures {
+        buildConfig true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_17
+        targetCompatibility JavaVersion.VERSION_17
+    }
+
+    buildTypes {
+        release {
+            minifyEnabled true
+            shrinkResources true
+            proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
+        }
+    }
+}
+
+dependencies {
+    testImplementation "junit:junit:4.13.2"
+}
+
+def repositoryRoot = rootProject.projectDir.parentFile
+def frontendDirectory = new File(repositoryRoot, "frontend")
+def frontendBuildDirectory = new File(frontendDirectory, "dist")
+def androidWebAssets = layout.projectDirectory.dir("src/main/assets/www")
+def isWindows = System.getProperty("os.name").toLowerCase().contains("windows")
+def npmExecutable = isWindows ? "npm.cmd" : "npm"
+def nodeExecutable = System.getenv("NODE_BINARY") ?: "node"
+
+tasks.register("buildWeb", Exec) {
+    group = "build"
+    description = "Builds the Vite frontend that is packaged in the Android app."
+    workingDir repositoryRoot
+    commandLine npmExecutable, "run", "build"
+    inputs.dir new File(frontendDirectory, "src")
+    inputs.dir new File(frontendDirectory, "public")
+    inputs.files new File(frontendDirectory, "index.html"),
+        new File(frontendDirectory, "login.html"),
+        new File(frontendDirectory, "addresses.html"),
+        new File(frontendDirectory, "vite.config.js"),
+        new File(frontendDirectory, "package.json"),
+        new File(repositoryRoot, "package-lock.json")
+    outputs.dir frontendBuildDirectory
+}
+
+tasks.register("syncWebAssets", Exec) {
+    group = "build"
+    description = "Copies the Vite build into the Android application assets."
+    dependsOn "buildWeb"
+    workingDir repositoryRoot
+    commandLine nodeExecutable, "android/scripts/sync-web-assets.mjs"
+    inputs.dir frontendBuildDirectory
+    inputs.file new File(repositoryRoot, "android/scripts/sync-web-assets.mjs")
+    inputs.dir new File(repositoryRoot, "android/web")
+    outputs.dir androidWebAssets
+}
+
+tasks.named("preBuild").configure {
+    dependsOn "syncWebAssets"
+}

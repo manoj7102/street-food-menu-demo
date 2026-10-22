@@ -1,0 +1,46 @@
+{
+  "id": "/",
+  "name": "King Vadapav",
+  "short_name": "King Vadapav",
+  "description": "Browse the King Vadapav menu, keep your cart, and order from your phone.",
+  "lang": "en-IN",
+  "dir": "ltr",
+  "start_url": "/",
+  "scope": "/",
+  "display": "standalone",
+  "background_color": "#fbf7ef",
+  "theme_color": "#215743",
+  "categories": ["food", "shopping"],
+  "icons": [
+    {
+      "src": "/assets/brand/king-vadapav-192.png",
+      "sizes": "192x192",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/brand/king-vadapav-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "any"
+    },
+    {
+      "src": "/assets/brand/king-vadapav-maskable-512.png",
+      "sizes": "512x512",
+      "type": "image/png",
+      "purpose": "maskable"
+    }
+  ],
+  "shortcuts": [
+    {
+      "name": "Browse menu",
+      "short_name": "Menu",
+      "url": "/#menu"
+    },
+    {
+      "name": "My orders",
+      "short_name": "Orders",
+      "url": "/#account"
+    }
+  ]
+}
