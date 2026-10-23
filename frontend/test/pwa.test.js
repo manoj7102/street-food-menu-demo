@@ -44,7 +44,7 @@ test("customer documents expose the manifest and Android app metadata", async ()
   }
 });
 
-test("PWA cache policy never caches API requests and picks safe offline documents", async () => {
+test("PWA cache policy keeps private API requests on the network and picks safe offline documents", async () => {
   const policy = await importIfPresent("public/pwa-cache-policy.js");
   assert.equal(typeof policy.cacheStrategyFor, "function");
   assert.equal(typeof policy.offlineDocumentFor, "function");

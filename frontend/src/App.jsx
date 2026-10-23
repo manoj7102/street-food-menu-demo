@@ -1,5 +1,5 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
-import { calculateCart, changeQuantity, filterMenu, minimumOrderablePrice, normalizeCart } from "./cart.js";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { calculateCart, changeQuantity, filterMenu, MAX_CART_PRODUCTS, minimumOrderablePrice, normalizeCart } from "./cart.js";
 import { createCheckoutAttemptTracker, withCheckoutIdempotency } from "./checkout-idempotency.js";
 import { calculateCheckoutQuote, refreshAfterQuoteChange, withExpectedTotal } from "./checkout-quote.js";
 import { checkoutReturnLocation, selectCheckoutAddress } from "./checkout-return.js";
@@ -12,6 +12,7 @@ import {
 } from "./customer-ordering-mode.js";
 import { createOrderEventSubscription, createOrderPolling, orderEventMessage } from "./order-events.js";
 import { createMenuPolling, loadMenuItems } from "./menu-loader.js";
+import { activateModalFocus } from "./modal-focus.js";
 
 const CART_KEY = "street-food-menu-cart";
 const MENU_CATEGORIES = [
@@ -73,8 +74,11 @@ export default function App() {
   const [orders, setOrders] = useState([]);
   const [ordersOpen, setOrdersOpen] = useState(false);
   const [ordersLoading, setOrdersLoading] = useState(false);
+  const [ordersError, setOrdersError] = useState("");
   const [addresses, setAddresses] = useState([]);
   const [addressesLoading, setAddressesLoading] = useState(true);
+  const [addressesError, setAddressesError] = useState("");
+  const [sessionError, setSessionError] = useState("");
   const [checkoutOpen, setCheckoutOpen] = useState(false);
   const [checkoutName, setCheckoutName] = useState("");
   const [checkoutAddressId, setCheckoutAddressId] = useState("");
@@ -82,8 +86,13 @@ export default function App() {
   const [checkoutError, setCheckoutError] = useState("");
   const [checkoutSubmitting, setCheckoutSubmitting] = useState(false);
   const [printReceiptOrder, setPrintReceiptOrder] = useState(null);
+  const [receiptError, setReceiptError] = useState("");
   const [toast, setToast] = useState("");
   const [menuLoading, setMenuLoading] = useState(true);
+  const [storeLoading, setStoreLoading] = useState(true);
+  const publicRefreshRef = useRef(null);
+  const sessionEpochRef = useRef(0);
+  const currentCustomerRef = useRef(null);
   const [storeSettings, setStoreSettings] = useState({ isOpen: true, customerOrderingEnabled: true, deliveryFee: 0, minimumOrder: 0, taxRateBps: 0, deliveryPincodes: [] });
   const checkoutAttemptTracker = useMemo(() => createCheckoutAttemptTracker(), []);
 
@@ -102,94 +111,133 @@ export default function App() {
 
   const showToast = useCallback((message) => setToast(message), []);
 
-  const reloadCheckoutMenu = useCallback(async () => {
+  const invalidateSession = useCallback(() => {
+    // Invalidate requests immediately, before React commits the signed-out UI.
+    sessionEpochRef.current += 1;
+    currentCustomerRef.current = null;
+    setCustomer(null);
+    setIsAdmin(false);
+    setSessionLoading(false);
+    setSessionError("");
+    setOrders([]);
+    setOrdersError("");
+    setOrdersOpen(false);
+    setOrdersLoading(false);
+    setAddresses([]);
+    setAddressesError("");
+    setAddressesLoading(false);
+    setCheckoutOpen(false);
+    setCheckoutName("");
+    setCheckoutAddressId("");
+    setCheckoutFulfillmentType("");
+    setCheckoutError("");
+    setCheckoutSubmitting(false);
+    setPrintReceiptOrder(null);
+    setReceiptError("");
+    setToast("");
+  }, []);
+
+  const reloadCheckoutMenu = useCallback(async (isCurrent = () => true) => {
     const items = await loadMenuItems();
-    setMenu(items);
+    if (isCurrent()) setMenu(items);
     return items;
   }, []);
 
-  const reloadCheckoutSettings = useCallback(async () => {
+  const reloadCheckoutSettings = useCallback(async (isCurrent = () => true) => {
     const response = await fetch("/api/store", { cache: "no-store" });
+    if (!isCurrent()) return undefined;
     const result = await readJson(response);
+    if (!isCurrent()) return undefined;
     if (!response.ok || !result.settings) throw new Error("Store settings could not be refreshed.");
     setStoreSettings((current) => ({ ...current, ...result.settings }));
     return result.settings;
   }, []);
 
+  const refreshPublicMenu = useCallback(() => {
+    if (publicRefreshRef.current) return publicRefreshRef.current;
+    publicRefreshRef.current = Promise.allSettled([reloadCheckoutMenu(), reloadCheckoutSettings()])
+      .finally(() => {
+        setMenuLoading(false);
+        setStoreLoading(false);
+        publicRefreshRef.current = null;
+      });
+    return publicRefreshRef.current;
+  }, [reloadCheckoutMenu, reloadCheckoutSettings]);
+
   const loadOrders = useCallback(async () => {
-    if (!customer) return;
+    if (!customer || currentCustomerRef.current?.phone !== customer.phone) return;
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
     setOrdersLoading(true);
+    setOrdersError("");
     try {
       const response = await fetch("/api/orders", { credentials: "same-origin", cache: "no-store" });
+      if (!isCurrent()) return;
       if (response.status === 401) {
-        setCustomer(null);
-        setOrders([]);
+        invalidateSession();
         return;
       }
-      if (!response.ok) return;
       const result = await readJson(response);
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(result.error || "Your orders could not be loaded.");
       setOrders(Array.isArray(result.orders) ? result.orders : []);
-    } catch {
-      // Keep the last saved order list visible during a short network interruption.
+    } catch (error) {
+      if (isCurrent()) setOrdersError(error.message || "Your orders could not be loaded.");
     } finally {
-      setOrdersLoading(false);
+      if (isCurrent()) setOrdersLoading(false);
     }
-  }, [customer]);
+  }, [customer, invalidateSession]);
 
   const loadAddresses = useCallback(async () => {
     if (!customer) {
+      if (currentCustomerRef.current) return;
       setAddresses([]);
       setAddressesLoading(false);
       return;
     }
+    if (currentCustomerRef.current?.phone !== customer.phone) return;
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
     setAddressesLoading(true);
+    setAddressesError("");
     try {
       const response = await fetch("/api/addresses", { credentials: "same-origin", cache: "no-store" });
-      if (response.status === 401) { setCustomer(null); setAddresses([]); return; }
-      if (!response.ok) return;
+      if (!isCurrent()) return;
+      if (response.status === 401) { invalidateSession(); return; }
       const result = await readJson(response);
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(result.error || "Your addresses could not be loaded.");
       setAddresses(Array.isArray(result.addresses) ? result.addresses : []);
-    } catch { /* Keep locally displayed address choices during a short network interruption. */ }
-    finally { setAddressesLoading(false); }
-  }, [customer]);
+    } catch (error) { if (isCurrent()) setAddressesError(error.message || "Your addresses could not be loaded."); }
+    finally { if (isCurrent()) setAddressesLoading(false); }
+  }, [customer, invalidateSession]);
+
+  const loadSession = useCallback(async () => {
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
+    setSessionLoading(true);
+    setSessionError("");
+    try {
+      const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" });
+      if (!isCurrent()) return;
+      if (response.status === 401) { invalidateSession(); return; }
+      const result = await readJson(response);
+      if (!isCurrent()) return;
+      if (!response.ok) throw new Error(result.error || "Your sign-in status could not be checked.");
+      if (!result.authenticated || !result.customer) { invalidateSession(); return; }
+      if (currentCustomerRef.current && currentCustomerRef.current.phone !== result.customer.phone) invalidateSession();
+      currentCustomerRef.current = result.customer;
+      setAddressesLoading(Boolean(result.authenticated));
+      setCustomer(result.authenticated ? result.customer : null);
+      setIsAdmin(Boolean(result.isAdmin));
+    } catch (error) { if (isCurrent()) setSessionError(error.message || "Your sign-in status could not be checked."); }
+    finally { if (isCurrent()) setSessionLoading(false); }
+  }, [invalidateSession]);
 
   useEffect(() => {
-    let active = true;
-    const loadMenu = async () => {
-      try {
-        const items = await loadMenuItems();
-        if (active) setMenu(items);
-      } catch {
-        if (active) setMenu([]);
-      } finally {
-        if (active) setMenuLoading(false);
-      }
-    };
-    const loadStoreSettings = async () => {
-      try {
-        const response = await fetch("/api/store", { cache: "no-store" });
-        if (active && response.ok) {
-          const result = await readJson(response);
-          if (result.settings) setStoreSettings((current) => ({ ...current, ...result.settings }));
-        }
-      } catch { /* The menu can still be browsed while store settings are unavailable. */ }
-    };
-    const loadSession = async () => {
-      try {
-        const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" });
-        const result = response.ok ? await readJson(response) : {};
-        if (active) { setCustomer(result.authenticated ? result.customer : null); setIsAdmin(Boolean(result.isAdmin)); }
-      } catch {
-        if (active) { setCustomer(null); setIsAdmin(false); }
-      } finally {
-        if (active) setSessionLoading(false);
-      }
-    };
-    void loadMenu();
-    void loadStoreSettings();
+    void refreshPublicMenu();
     void loadSession();
-    return () => { active = false; };
-  }, []);
+  }, [loadSession, refreshPublicMenu]);
 
   useEffect(() => {
     if (customer) void loadAddresses();
@@ -207,7 +255,7 @@ export default function App() {
     if (menu.length) setCart((current) => normalizeCart(current, menu));
   }, [menu]);
 
-  useEffect(() => createMenuPolling({ onPoll: reloadCheckoutMenu }), [reloadCheckoutMenu]);
+  useEffect(() => createMenuPolling({ onPoll: refreshPublicMenu }), [refreshPublicMenu]);
 
   useEffect(() => {
     if (ordersOpen && customer) void loadOrders();
@@ -226,47 +274,45 @@ export default function App() {
 
   useEffect(() => {
     if (!customer) return undefined;
+    const epoch = sessionEpochRef.current;
     return createOrderEventSubscription({
       onConnectionChange: (connected) => {
-        if (connected) void loadOrders();
+        if (connected && epoch === sessionEpochRef.current) void loadOrders();
       },
       onEvent: (event) => {
+        if (epoch !== sessionEpochRef.current) return;
         void loadOrders();
         showToast(orderEventMessage(event));
       },
       onSessionExpired: () => {
-        setCustomer(null);
-        setIsAdmin(false);
-        setOrders([]);
-        setAddresses([]);
-        setAddressesLoading(false);
-        setOrdersOpen(false);
-        setOrdersLoading(false);
-        setCheckoutOpen(false);
-        setCheckoutName("");
-        setCheckoutAddressId("");
-        setCheckoutFulfillmentType("");
-        setCheckoutError("");
-        setCheckoutSubmitting(false);
-        setPrintReceiptOrder(null);
+        if (epoch !== sessionEpochRef.current) return;
+        invalidateSession();
         showToast("Your session expired. Log in again to continue.");
       },
     });
-  }, [customer, loadOrders, showToast]);
+  }, [customer, loadOrders, showToast, invalidateSession]);
 
   useEffect(() => {
+    let receiptVisible = Boolean(printReceiptOrder);
+    let checkoutVisible = checkoutOpen;
+    const handleBack = () => {
+      if (receiptVisible) { receiptVisible = false; setPrintReceiptOrder(null); return true; }
+      if (checkoutVisible) { checkoutVisible = false; setCheckoutOpen(false); return true; }
+      return false;
+    };
+    window.__kingVadapavHandleBack = handleBack;
     const handleKey = (event) => {
-      if ((event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
+      if (!receiptVisible && !checkoutVisible && (event.metaKey || event.ctrlKey) && event.key.toLowerCase() === "k") {
         event.preventDefault();
         document.querySelector("#menu-search")?.focus();
       }
-      if (event.key === "Escape") {
-        if (printReceiptOrder) setPrintReceiptOrder(null);
-        else if (checkoutOpen) setCheckoutOpen(false);
-      }
+      if (event.key === "Escape" && handleBack()) event.preventDefault();
     };
     document.addEventListener("keydown", handleKey);
-    return () => document.removeEventListener("keydown", handleKey);
+    return () => {
+      document.removeEventListener("keydown", handleKey);
+      if (window.__kingVadapavHandleBack === handleBack) delete window.__kingVadapavHandleBack;
+    };
   }, [checkoutOpen, printReceiptOrder]);
 
   useEffect(() => {
@@ -275,20 +321,23 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [toast]);
 
+  useEffect(() => { setReceiptError(""); }, [printReceiptOrder]);
+
   useEffect(() => {
-    if (!checkoutOpen && !printReceiptOrder) {
-      document.body.style.overflow = "";
-      return undefined;
-    }
-    document.body.style.overflow = "hidden";
-    if (checkoutOpen) document.querySelector(isPrintMode ? "input[name='fulfillmentType']" : "#customer-name")?.focus();
-    return () => { document.body.style.overflow = ""; };
+    if (!checkoutOpen && !printReceiptOrder) return undefined;
+    const dialog = document.querySelector(printReceiptOrder ? ".print-receipt" : ".checkout-modal");
+    return activateModalFocus({
+      dialog,
+      initialFocus: printReceiptOrder ? null : document.querySelector(isPrintMode ? "input[name='fulfillmentType']" : "#customer-name"),
+      restoreFocus: document.querySelector(".header-cart"),
+    });
   }, [checkoutOpen, isPrintMode, printReceiptOrder]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
-    if (sessionLoading || url.searchParams.get("continue") !== "checkout") return;
+    if (sessionLoading || menuLoading || storeLoading || sessionError || url.searchParams.get("continue") !== "checkout") return;
     if (customer && !isPrintMode && addressesLoading) return;
+    if (customer && !isPrintMode && addressesError) return;
 
     const requestedAddressId = url.searchParams.get("address") || "";
     window.history.replaceState(null, "", checkoutReturnLocation(url.href));
@@ -304,7 +353,7 @@ export default function App() {
     }
     setCheckoutError("");
     setCheckoutOpen(true);
-  }, [sessionLoading, customer, summary.count, isPrintMode, addressesLoading, addresses]);
+  }, [sessionLoading, menuLoading, storeLoading, sessionError, customer, summary.count, isPrintMode, addressesLoading, addressesError, addresses]);
 
   useEffect(() => {
     const url = new URL(window.location.href);
@@ -317,7 +366,13 @@ export default function App() {
     }
   }, [sessionLoading, customer, loadOrders]);
 
-  const updateQuantity = (id, delta) => setCart((current) => changeQuantity(current, id, delta));
+  const updateQuantity = (id, delta) => {
+    if (delta > 0 && !cart[id] && Object.keys(cart).length >= MAX_CART_PRODUCTS) {
+      showToast("Your bag can contain up to 30 different products. Remove one to add another.");
+      return;
+    }
+    setCart((current) => changeQuantity(current, id, delta));
+  };
   const filteredGroups = MENU_CATEGORIES.map((category) => ({
     ...category,
     items: visibleItems.filter((item) => item.category === category.key),
@@ -325,6 +380,7 @@ export default function App() {
 
   const openCheckout = () => {
     if (!summary.count) return;
+    if (sessionError) { showToast(sessionError); return; }
     if (sessionLoading) {
       showToast("Checking your sign-in status. Please try again in a moment.");
       return;
@@ -344,6 +400,9 @@ export default function App() {
 
   const submitOrder = async (event) => {
     event.preventDefault();
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
+    if (!currentCustomerRef.current) return;
     setCheckoutError("");
     if (!customer) {
       window.location.assign("login.html?next=checkout");
@@ -370,76 +429,96 @@ export default function App() {
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify(orderPayload),
       });
+      if (!isCurrent()) return;
+      if (response.status === 401) {
+        invalidateSession();
+        window.location.assign("login.html?next=checkout");
+        return;
+      }
       const result = await readJson(response);
+      if (!isCurrent()) return;
       if (!response.ok) {
-        if (response.status === 401) {
-          setCustomer(null);
-          window.location.assign("login.html?next=checkout");
-          return;
-        }
         const quoteMessage = await refreshAfterQuoteChange(result, {
-          reloadMenu: reloadCheckoutMenu,
-          reloadStoreSettings: reloadCheckoutSettings,
+          reloadMenu: () => reloadCheckoutMenu(isCurrent),
+          reloadStoreSettings: () => reloadCheckoutSettings(isCurrent),
         });
+        if (!isCurrent()) return;
         if (quoteMessage) {
           setCheckoutError(quoteMessage);
           return;
         }
-        const modeMessage = await refreshAfterOrderModeChange(result, { reloadStoreSettings: reloadCheckoutSettings });
+        const modeMessage = await refreshAfterOrderModeChange(result, { reloadStoreSettings: () => reloadCheckoutSettings(isCurrent) });
+        if (!isCurrent()) return;
         if (modeMessage) {
           setCheckoutError(modeMessage);
           return;
         }
         throw new Error(result.error || "Your order could not be saved.");
       }
+      await loadOrders();
+      if (!isCurrent()) return;
       checkoutAttemptTracker.clear(orderPayload.idempotencyKey);
       setCart({});
       setCheckoutFulfillmentType("");
       setCheckoutOpen(false);
       setOrdersOpen(true);
       if (result.order.orderMode === "print") setPrintReceiptOrder(printableReceipt(result.order));
-      await loadOrders();
       showToast(result.order.orderMode === "print"
         ? `Order ${result.order.orderNumber} saved. Your receipt is ready to print.`
         : `Order ${result.order.orderNumber} saved · ${result.order.status}.`);
     } catch (error) {
-      setCheckoutError(error.message || "Your order could not be saved. Please try again.");
+      if (isCurrent()) setCheckoutError(error.message || "Your order could not be saved. Please try again.");
     } finally {
-      setCheckoutSubmitting(false);
+      if (isCurrent()) setCheckoutSubmitting(false);
     }
   };
 
   const cancelOrder = async (orderId) => {
     if (!window.confirm("Cancel this order? It will stay in your order history as Cancelled.")) return;
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
     try {
       const response = await fetch(`/api/orders/${encodeURIComponent(orderId)}`, { method: "DELETE", credentials: "same-origin" });
+      if (!isCurrent()) return;
+      if (response.status === 401) { invalidateSession(); return; }
       const result = await readJson(response);
+      if (!isCurrent()) return;
       if (!response.ok) throw new Error(result.error || "This order could not be cancelled.");
       await loadOrders();
+      if (!isCurrent()) return;
       showToast("Order cancelled.");
     } catch (error) {
-      showToast(error.message || "This order could not be cancelled.");
+      if (isCurrent()) showToast(error.message || "This order could not be cancelled.");
     }
   };
 
   const logOut = async () => {
+    const epoch = sessionEpochRef.current;
+    const isCurrent = () => epoch === sessionEpochRef.current;
     try {
-      await fetch("/api/auth/logout", {
+      const response = await fetch("/api/auth/logout", {
         method: "POST", credentials: "same-origin",
         headers: { "Content-Type": "application/json" }, body: "{}",
       });
-    } finally {
-      setCustomer(null);
-      setIsAdmin(false);
-      setOrders([]);
-      setAddresses([]);
-      setOrdersOpen(false);
-      setPrintReceiptOrder(null);
+      if (!isCurrent()) return;
+      if (!response.ok) {
+        const result = await readJson(response);
+        if (!isCurrent()) return;
+        throw new Error(result.error || "You could not log out. Please try again.");
+      }
+      invalidateSession();
       window.location.hash = "top";
-    }
+    } catch (error) { if (isCurrent()) showToast(error.message || "You could not log out. Please try again."); }
   };
 
   const scrollToCart = () => document.querySelector("#order-panel")?.scrollIntoView({ behavior: "smooth", block: "center" });
+
+  const printReceipt = async () => {
+    const epoch = sessionEpochRef.current;
+    setReceiptError("");
+    try { await window.print(); }
+    catch (error) { if (epoch === sessionEpochRef.current) setReceiptError(error.message || "The receipt could not be printed. Please try again on a device with printing support."); }
+  };
 
   return <>
     <div className="announcement"><span className="announcement__dot" /> FRESH STREET-FOOD FAVOURITES</div>
@@ -458,6 +537,8 @@ export default function App() {
     </header>
 
     <main id="top">
+      {sessionError && <div className="form-error" role="alert">{sessionError} <button type="button" onClick={() => void loadSession()}>Retry sign-in check</button></div>}
+      {addressesError && <div className="form-error" role="alert">{addressesError} <button type="button" onClick={() => void loadAddresses()}>Retry addresses</button></div>}
       <section className="hero">
         <div className="hero__copy">
           <p className="eyebrow"><span>MADE FOR THE CRAVING</span></p>
@@ -532,7 +613,8 @@ export default function App() {
         <div className="orders-heading"><div><p className="eyebrow eyebrow--dark"><span>YOUR ACCOUNT</span></p><h2>Your <em>orders.</em></h2></div><p>Track your saved orders with live status updates.</p></div>
         <nav className="account-tabs" aria-label="Account pages"><button type="button" className="is-active" onClick={() => void loadOrders()}>My orders</button><a href="addresses.html">Addresses</a></nav>
         <div className="order-history" aria-live="polite">
-          {ordersLoading && !orders.length ? <p className="order-history__empty">Loading your orders…</p> : !orders.length ? <p className="order-history__empty">You have not placed an order yet.</p> : orders.map((order) => <article className="saved-order" key={order.id}>
+          {ordersError && <p className="form-error" role="alert">{ordersError} <button type="button" onClick={() => void loadOrders()}>Retry orders</button></p>}
+          {ordersLoading && !orders.length ? <p className="order-history__empty">Loading your orders…</p> : !orders.length ? (!ordersError && <p className="order-history__empty">You have not placed an order yet.</p>) : orders.map((order) => <article className="saved-order" key={order.id}>
             <div className="saved-order__heading"><strong>{order.orderNumber}</strong><span className="saved-order__status">{displayedOrderStatus(order)}</span></div>
             <p>{order.items.map((item) => `${item.name} × ${item.quantity}`).join(" · ")}</p><b>{money(order.totalPaise / 100)}</b>
             <small>{new Date(order.createdAt).toLocaleString("en-IN", { dateStyle: "medium", timeStyle: "short" })}</small>
@@ -554,7 +636,7 @@ export default function App() {
     {summary.count > 0 && <div className="mobile-cart-bar"><span><b>{summary.count}</b> items · <strong>{money(summary.total)}</strong></span><button type="button" onClick={scrollToCart}>View bag <span>→</span></button></div>}
 
     {checkoutOpen && <div className="modal-backdrop checkout-backdrop" onClick={(event) => { if (event.target === event.currentTarget) setCheckoutOpen(false); }}>
-      <section className="checkout-modal" role="dialog" aria-modal="true" aria-labelledby="checkout-title">
+      <section className="checkout-modal" role="dialog" aria-modal="true" aria-labelledby="checkout-title" tabIndex={-1}>
         <button className="modal-close" type="button" aria-label="Close checkout" onClick={() => setCheckoutOpen(false)}>×</button>
         <p className="eyebrow eyebrow--dark">{isPrintMode ? "ORDER SUMMARY" : "JUST A FEW DETAILS"}</p>
         <h2 id="checkout-title">{isPrintMode ? <>Review and <em>print.</em></> : <>Where should it <em>go?</em></>}</h2>
@@ -571,7 +653,7 @@ export default function App() {
           </fieldset> : <>
             <label>Full name<input name="name" id="customer-name" autoComplete="name" minLength="2" maxLength="80" required placeholder="Your name" value={checkoutName} onChange={(event) => setCheckoutName(event.target.value)} /></label>
             <label>Delivery address<select required value={checkoutAddressId} onChange={(event) => { setCheckoutAddressId(event.target.value); const selected = addresses.find((address) => address.id === event.target.value); if (selected && !checkoutName) setCheckoutName(selected.fullName); }}><option value="">Choose a saved address</option>{addresses.map((address) => <option value={address.id} key={address.id}>{address.label} · {address.line1}, {address.city}</option>)}</select></label>
-            {addresses.length === 0 ? <a className="address-add-prompt" href="addresses.html?add=1&amp;return=checkout">Add a delivery address to continue →</a> : <a className="address-add-prompt" href="addresses.html?return=checkout">Manage saved addresses</a>}
+            {addressesError ? <p className="form-error" role="alert">{addressesError} <button type="button" onClick={() => void loadAddresses()}>Retry addresses</button></p> : addresses.length === 0 ? <a className="address-add-prompt" href="addresses.html?add=1&amp;return=checkout">Add a delivery address to continue →</a> : <a className="address-add-prompt" href="addresses.html?return=checkout">Manage saved addresses</a>}
           </>}
           <div className="verified-phone"><span>Verified mobile</span><strong>{customer?.phone || "+91"}</strong></div>
           <div className="checkout-total"><span>Order total</span><strong>{money(grandTotal)}</strong></div>
@@ -582,7 +664,7 @@ export default function App() {
     </div>}
 
     {printReceiptOrder && <div className="modal-backdrop print-receipt-layer" onClick={(event) => { if (event.target === event.currentTarget) setPrintReceiptOrder(null); }}>
-      <section className="print-receipt" role="dialog" aria-modal="true" aria-labelledby="receipt-title">
+      <section className="print-receipt" role="dialog" aria-modal="true" aria-labelledby="receipt-title" tabIndex={-1}>
         <button className="modal-close receipt-screen-only" type="button" aria-label="Close receipt" onClick={() => setPrintReceiptOrder(null)}>×</button>
         <div className="print-receipt__watermarks" aria-hidden="true">{[0, 1].map((position) => <div className="print-receipt__watermark" key={position}>
           <img src="/assets/brand/king-vadapav-256.png" alt="" />
@@ -600,7 +682,8 @@ export default function App() {
           <div className="print-receipt__grand-total"><span>Total</span><b>{money(printReceiptOrder.totalPaise / 100)}</b></div>
         </div>
         <p className="print-receipt__authenticity">Original King Vadapav record · Verify reference <strong>{printReceiptOrder.orderNumber}</strong> against the saved order in the customer or admin account.</p>
-        <div className="print-receipt__actions receipt-screen-only"><button className="button button--green" type="button" onClick={() => window.print()}>Print receipt</button><button type="button" onClick={() => setPrintReceiptOrder(null)}>Done</button></div>
+        {receiptError && <p className="form-error receipt-screen-only" role="alert">{receiptError}</p>}
+        <div className="print-receipt__actions receipt-screen-only"><button className="button button--green" type="button" onClick={printReceipt}>Print receipt</button><button type="button" onClick={() => setPrintReceiptOrder(null)}>Done</button></div>
       </section>
     </div>}
     <div className={`toast${toast ? " is-visible" : ""}`} role="status" aria-live="polite">{toast}</div>

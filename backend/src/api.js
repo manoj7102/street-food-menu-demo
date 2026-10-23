@@ -15,6 +15,7 @@ const ORDER_STATUSES = ["Order Received", "Preparing", "Out for Delivery", "Deli
 const MENU_CATEGORIES = new Set(["vadapav", "snacks", "drinks", "sandwiches"]);
 const PRINT_FULFILLMENT_TYPES = new Set(["parcel", "dine-in"]);
 const DEFAULT_STORE_SETTINGS = Object.freeze({
+  revision: 0,
   isOpen: true,
   customerOrderingEnabled: true,
   deliveryFee: 0,
@@ -87,7 +88,11 @@ function parseCookies(header = "") {
   return Object.fromEntries(header.split(";").map((piece) => {
     const separator = piece.indexOf("=");
     if (separator < 0) return ["", ""];
-    return [piece.slice(0, separator).trim(), decodeURIComponent(piece.slice(separator + 1).trim())];
+    try {
+      return [piece.slice(0, separator).trim(), decodeURIComponent(piece.slice(separator + 1).trim())];
+    } catch {
+      return ["", ""];
+    }
   }).filter(([name]) => name));
 }
 
@@ -325,7 +330,7 @@ function adminMenuItem(item) {
   return { ...rest, price: pricePaise / 100, availableForOrder: item.availableForOrder !== false, active: item.active !== false };
 }
 
-function normalizeMenuItem(body, { existing = null, partial = false } = {}) {
+function normalizeMenuItem(body, { partial = false } = {}) {
   const result = {};
   if (!partial || "name" in body) {
     const name = typeof body.name === "string" ? body.name.trim() : "";
@@ -344,6 +349,7 @@ function normalizeMenuItem(body, { existing = null, partial = false } = {}) {
   if (!partial || "price" in body) {
     const price = Number(body.price);
     if (!Number.isFinite(price) || price <= 0 || price > 50000) return { error: "Enter a price greater than ₹0 and no more than ₹50,000." };
+    if (price !== Math.round(price * 100) / 100) return { error: "Enter a price with no more than two decimal places." };
     result.pricePaise = Math.round(price * 100);
   }
   if (!partial || "image" in body) {
@@ -360,7 +366,7 @@ function normalizeMenuItem(body, { existing = null, partial = false } = {}) {
     if (typeof body.active !== "boolean") return { error: "Listing status must be active or archived." };
     result.active = body.active;
   }
-  return { item: { ...(existing || {}), ...result } };
+  return { item: result };
 }
 
 function normalizeAddress(body, existing = {}) {
@@ -382,6 +388,7 @@ function normalizeAddress(body, existing = {}) {
     if (typeof body.isDefault !== "boolean") return { error: "Default address must be true or false." };
     result.isDefault = body.isDefault;
   }
+  if (formatAddress(result).length > 300) return { error: "Delivery address must be 300 characters or fewer." };
   return { address: result };
 }
 
@@ -640,7 +647,7 @@ export function createApiHandler({ repository, otpProvider = null, eventBroker =
         if (existing.pendingImage && body.active === true) {
           return sendJson(response, 409, { error: "Upload an item image before restoring this menu item." });
         }
-        const normalized = normalizeMenuItem(body, { existing, partial: true });
+        const normalized = normalizeMenuItem(body, { partial: true });
         if (normalized.error) return sendJson(response, 400, { error: normalized.error });
         if (!Object.keys(body).some((key) => ["name", "category", "description", "price", "availableForOrder", "active"].includes(key))) {
           return sendJson(response, 400, { error: "Choose at least one menu field to update." });
@@ -657,9 +664,19 @@ export function createApiHandler({ repository, otpProvider = null, eventBroker =
         const current = { ...DEFAULT_STORE_SETTINGS, ...(await repository.getRestaurantSettings?.() || {}) };
         if (request.method === "GET") return sendJson(response, 200, { settings: current });
         const body = await readObject(request);
+        if (!Number.isSafeInteger(body.revision) || body.revision < 0 || body.revision >= Number.MAX_SAFE_INTEGER) {
+          return sendJson(response, 400, { error: "Include the current store settings revision as a non-negative integer." });
+        }
+        if (body.revision !== current.revision) {
+          return sendJson(response, 409, { code: "SETTINGS_CHANGED", error: "Store settings have changed. Review the latest settings and try again.", settings: current });
+        }
         const normalized = normalizeSettings(body, current);
         if (normalized.error) return sendJson(response, 400, { error: normalized.error });
-        const settings = await repository.updateRestaurantSettings({ ...normalized.settings, updatedAt: now() });
+        const settings = await repository.updateRestaurantSettings({ ...normalized.settings, updatedAt: now() }, body.revision);
+        if (!settings) {
+          const fresh = { ...DEFAULT_STORE_SETTINGS, ...(await repository.getRestaurantSettings?.() || {}) };
+          return sendJson(response, 409, { code: "SETTINGS_CHANGED", error: "Store settings have changed. Review the latest settings and try again.", settings: fresh });
+        }
         await recordAudit({ actorId: session.customer.id, action: "store.settings_updated", before: current, after: settings });
         const { updatedAt, ...publicSettings } = settings;
         return sendJson(response, 200, { settings: publicSettings });
@@ -903,9 +920,10 @@ export function createApiHandler({ repository, otpProvider = null, eventBroker =
         const effectiveCustomerName = customerName || addressSnapshot?.address.fullName || "";
         if (orderMode === "delivery" && (effectiveCustomerName.length < 2 || effectiveCustomerName.length > 80)) return sendJson(response, 400, { error: "Enter a name between 2 and 80 characters." });
         if (orderMode === "delivery" && (deliveryAddress.length < 8 || deliveryAddress.length > 300)) return sendJson(response, 400, { error: "Enter a delivery address between 8 and 300 characters." });
-        if (!Array.isArray(body.items) || body.items.length < 1 || body.items.length > 30) {
+        if (!Array.isArray(body.items) || body.items.length < 1) {
           return sendJson(response, 400, { error: "Add at least one menu item to your cart." });
         }
+        if (body.items.length > 30) return sendJson(response, 400, { error: "Your cart can contain at most 30 distinct menu items." });
 
         const normalizedItems = [];
         const seen = new Set();
@@ -1155,19 +1173,19 @@ export function createHttpApiHandler(options) {
   }
 
   return async function handleHttpRequest(request, response) {
-    const pathname = new URL(request.url, "http://localhost").pathname;
-    if (request.method === "GET" && pathname === "/api/events") {
-      return dispatch.openEventStream({ method: request.method, url: request.url, headers: request.headers, socket: request.socket }, response);
-    }
-    const isImageUpload = request.method === "PUT"
-      && /^\/api\/admin\/menu\/[a-z0-9-]{1,80}\/image$/.test(pathname);
-    const maxBytes = isImageUpload ? MAX_IMAGE_UPLOAD_BYTES : MAX_JSON_BYTES;
-    const declaredLength = Number(request.headers["content-length"]);
-    if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
-      sendJson(response, 413, { error: isImageUpload ? "Image must be 5 MB or smaller." : "Request is too large." });
-      return;
-    }
     try {
+      const pathname = new URL(request.url, "http://localhost").pathname;
+      if (request.method === "GET" && pathname === "/api/events") {
+        return await dispatch.openEventStream({ method: request.method, url: request.url, headers: request.headers, socket: request.socket }, response);
+      }
+      const isImageUpload = request.method === "PUT"
+        && /^\/api\/admin\/menu\/[a-z0-9-]{1,80}\/image$/.test(pathname);
+      const maxBytes = isImageUpload ? MAX_IMAGE_UPLOAD_BYTES : MAX_JSON_BYTES;
+      const declaredLength = Number(request.headers["content-length"]);
+      if (Number.isFinite(declaredLength) && declaredLength > maxBytes) {
+        sendJson(response, 413, { error: isImageUpload ? "Image must be 5 MB or smaller." : "Request is too large." });
+        return;
+      }
       if (isImageUpload && !(await authorizeImageUploadBeforeRead(request, response))) return;
       const chunks = [];
       let size = 0;
@@ -1190,6 +1208,7 @@ export function createHttpApiHandler(options) {
       response.writeHead(output.statusCode, output.headers);
       response.end(output.body);
     } catch {
+      if (response.headersSent) return response.end();
       sendJson(response, 500, { error: "Something went wrong. Please try again." });
     }
   };

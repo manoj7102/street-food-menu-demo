@@ -3,6 +3,46 @@ import { test } from "node:test";
 import { Binary } from "mongodb";
 import { MongoRepository } from "../src/mongo-repository.js";
 
+class SettingsCollection {
+  constructor(document) { this.document = document; }
+  async findOne() { return this.document ? { ...this.document } : null; }
+  async findOneAndUpdate(filter, update, options) {
+    const current = this.document;
+    const matches = (clause) => Object.entries(clause).every(([field, expected]) => {
+      if (field === "$or") return expected.some(matches);
+      if (expected && typeof expected === "object" && "$exists" in expected) return (field in (current || {})) === expected.$exists;
+      return current?.[field] === expected;
+    });
+    if (current && !matches(filter)) {
+      if (options.upsert) throw Object.assign(new Error("duplicate _id"), { code: 11000 });
+      return { value: null };
+    }
+    if (!current && !options.upsert) return { value: null };
+    this.document = { ...(current || { _id: filter._id }), ...update.$set };
+    for (const [field, value] of Object.entries(update.$inc || {})) this.document[field] = (current?.[field] || 0) + value;
+    return { ...this.document };
+  }
+}
+
+for (const initial of [null, { _id: "default", isOpen: true }, { _id: "default", isOpen: true, revision: 4 }]) {
+  test(`settings CAS allows one concurrent writer from ${initial ? `revision ${initial.revision ?? "missing"}` : "no document"}`, async () => {
+    const collection = new SettingsCollection(initial);
+    const repository = new MongoRepository({ collection: () => collection });
+    const revision = initial?.revision || 0;
+    if (initial) assert.equal((await repository.getRestaurantSettings()).revision, revision);
+    const results = await Promise.all([
+      repository.updateRestaurantSettings({ isOpen: false, updatedAt: 1000 }, revision),
+      repository.updateRestaurantSettings({ isOpen: true, updatedAt: 2000 }, revision),
+    ]);
+    assert.equal(results.filter(Boolean).length, 1);
+    assert.equal(results.filter(Boolean)[0].revision, revision + 1);
+    assert.equal(collection.document.isOpen, false);
+    assert.equal(collection.document.updatedAt.getTime(), 1000);
+    assert.equal(await repository.updateRestaurantSettings({ deliveryFee: 90 }, revision), null);
+    assert.equal(collection.document.deliveryFee, undefined);
+  });
+}
+
 class AtomicCounterCollection {
   constructor() {
     this.documents = new Map();

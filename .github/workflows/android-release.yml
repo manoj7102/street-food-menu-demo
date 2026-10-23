@@ -1,0 +1,64 @@
+name: Build signed Android release APK
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  release-apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: npm
+      - run: npm ci
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "17"
+      - uses: android-actions/setup-android@v4
+      - name: Install pinned Android SDK packages
+        run: sdkmanager "platforms;android-35" "build-tools;35.0.0"
+      - uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: "8.9"
+          cache-disabled: true
+      - name: Test, sign, and verify the direct-distribution APK
+        shell: bash
+        env:
+          KING_VADAPAV_ANDROID_KEYSTORE_BASE64: ${{ secrets.KING_VADAPAV_ANDROID_KEYSTORE_BASE64 }}
+          KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD: ${{ secrets.KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD }}
+          KING_VADAPAV_ANDROID_KEY_ALIAS: ${{ secrets.KING_VADAPAV_ANDROID_KEY_ALIAS }}
+          KING_VADAPAV_ANDROID_KEY_PASSWORD: ${{ secrets.KING_VADAPAV_ANDROID_KEY_PASSWORD }}
+        run: |
+          set -euo pipefail
+          for secret_name in KING_VADAPAV_ANDROID_KEYSTORE_BASE64 KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD KING_VADAPAV_ANDROID_KEY_ALIAS KING_VADAPAV_ANDROID_KEY_PASSWORD; do
+            if [[ -z "${!secret_name}" ]]; then
+              echo "::error::Missing GitHub Actions secret: $secret_name"
+              exit 1
+            fi
+          done
+          umask 077
+          export KING_VADAPAV_ANDROID_KEYSTORE_PATH="$RUNNER_TEMP/king-vadapav-release.jks"
+          trap 'rm -f "$KING_VADAPAV_ANDROID_KEYSTORE_PATH"' EXIT
+          printf '%s' "$KING_VADAPAV_ANDROID_KEYSTORE_BASE64" | base64 --decode > "$KING_VADAPAV_ANDROID_KEYSTORE_PATH"
+          unset KING_VADAPAV_ANDROID_KEYSTORE_BASE64
+          gradle --no-daemon --no-configuration-cache -p android :app:testReleaseUnitTest :app:assembleRelease
+          "$ANDROID_HOME/build-tools/35.0.0/apksigner" verify --verbose android/app/build/outputs/apk/release/app-release.apk
+      - name: Remove ephemeral keystore
+        if: always()
+        shell: bash
+        run: rm -f "$RUNNER_TEMP/king-vadapav-release.jks"
+      - uses: actions/upload-artifact@v4
+        with:
+          name: king-vadapav-signed-release-apk
+          path: android/app/build/outputs/apk/release/app-release.apk
+          if-no-files-found: error
+          retention-days: 14

@@ -64,11 +64,20 @@ test("sync-web-assets installs the Android print shim without changing the brows
   const windowObject = {
     prompt(...args) {
       promptCalls.push(args);
-      return "";
+      return "printed";
     },
   };
   const bridgeScript = await readFile(path.join(destination, "android-print-bridge.js"), "utf8");
   runInNewContext(bridgeScript, { window: windowObject });
   windowObject.print();
   assert.deepEqual(promptCalls, [["__KING_VADAPAV_ANDROID_PRINT_V1__", ""]]);
+});
+
+test("Android printing throws a visible error when native printing is unsupported", async () => {
+  const script = await readFile(new URL("../web/android-print-bridge.js", import.meta.url), "utf8");
+  for (const response of ["unsupported", "", null, "failed"]) {
+    const windowObject = { prompt: () => response };
+    runInNewContext(script, { window: windowObject });
+    assert.throws(() => windowObject.print(), /Printing is unavailable/);
+  }
 });

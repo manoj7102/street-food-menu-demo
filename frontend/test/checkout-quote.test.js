@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
-import { readFile } from "node:fs/promises";
 import { test } from "node:test";
+import { renderComponent, jsonResponse } from "./ui-harness.js";
 import {
   calculateCheckoutQuote,
   refreshAfterQuoteChange,
@@ -60,11 +60,28 @@ test("ordinary checkout errors do not trigger a quote refresh", async () => {
   assert.equal(calls, 0);
 });
 
-test("the checkout UI sends its displayed quote and refreshes stale quote data", async () => {
-  const source = await readFile(new URL("../src/App.jsx", import.meta.url), "utf8");
-
-  assert.match(source, /withExpectedTotal\(/);
-  assert.match(source, /refreshAfterQuoteChange\(/);
-  assert.match(source, /reloadMenu:\s*reloadCheckoutMenu/);
-  assert.match(source, /reloadStoreSettings:\s*reloadCheckoutSettings/);
+test("the checkout UI sends its displayed quote and refreshes stale quote data", async (t) => {
+  let menuReads = 0, settingsReads = 0, submitted;
+  const app = await renderComponent("App.jsx", {
+    crypto: { randomUUID: () => "quote-attempt" },
+    window: { location: { href: "https://king.example/?continue=checkout" } },
+    localStorage: { getItem: (key) => key === "street-food-menu-cart" ? '{"vada":1}' : null, setItem() {} },
+    fetch: async (path, options = {}) => {
+      if (path === "/api/orders" && options.method === "POST") {
+        submitted = JSON.parse(options.body);
+        return jsonResponse({ code: "QUOTE_CHANGED", quote: { totalPaise: 3500 } }, 409);
+      }
+      if (path === "/api/menu") return jsonResponse({ items: [{ id: "vada", category: "vadapav", name: "Vada", description: "Fresh", price: ++menuReads === 1 ? 25 : 35 }] });
+      if (path === "/api/store") { settingsReads++; return jsonResponse({ settings: { isOpen: true, customerOrderingEnabled: false, deliveryFee: 0, taxRateBps: 0 } }); }
+      return jsonResponse(path === "/api/session" ? { authenticated: true, customer: { phone: "9876543210" } } : { addresses: [] });
+    },
+  });
+  t.after(() => app.dispose()); await app.flush();
+  app.all((node) => node.type === "input" && node.props.value === "parcel")[0].props.onChange({ target: { value: "parcel" } }); app.render();
+  await app.all((node) => node.type === "form")[0].props.onSubmit({ preventDefault() {}, currentTarget: { reportValidity: () => true } }); await app.flush();
+  assert.equal(submitted.expectedTotalPaise, 2500);
+  assert.equal(menuReads, 2);
+  assert.equal(settingsReads, 2);
+  assert.match(app.text(), /Your bag now totals ₹35/);
+  assert.equal(app.all((node) => node.props["aria-labelledby"] === "receipt-title").length, 0);
 });

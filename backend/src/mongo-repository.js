@@ -317,16 +317,27 @@ export class MongoRepository {
     const document = await this.settings.findOne({ _id: "default" });
     if (!document) return null;
     const { _id, ...settings } = document;
-    return settings;
+    return { revision: 0, ...settings };
   }
 
-  async updateRestaurantSettings(settings) {
-    const result = await this.settings.findOneAndUpdate(
-      { _id: "default" },
-      { $set: { ...settings, updatedAt: settings.updatedAt ? new Date(settings.updatedAt) : new Date() } },
-      { upsert: true, returnDocument: "after" },
-    );
-    const document = result?.value || result;
+  async updateRestaurantSettings(settings, expectedRevision) {
+    const { revision, ...changes } = settings;
+    const filter = expectedRevision === 0
+      ? { _id: "default", $or: [{ revision: 0 }, { revision: { $exists: false } }] }
+      : { _id: "default", revision: expectedRevision };
+    let result;
+    try {
+      result = await this.settings.findOneAndUpdate(
+        filter,
+        { $set: { ...changes, updatedAt: settings.updatedAt !== undefined ? new Date(settings.updatedAt) : new Date() }, $inc: { revision: 1 } },
+        { upsert: expectedRevision === 0, returnDocument: "after" },
+      );
+    } catch (error) {
+      if (isDuplicateKey(error)) return null;
+      throw error;
+    }
+    const document = returnedDocument(result);
+    if (!document) return null;
     const { _id, updatedAt, ...saved } = document;
     return { ...saved, ...(updatedAt ? { updatedAt: updatedAt.getTime() } : {}) };
   }

@@ -24,6 +24,8 @@ export default function Admin() {
   const [items, setItems] = useState([]);
   const [orders, setOrders] = useState([]);
   const [settings, setSettings] = useState({ isOpen: true, customerOrderingEnabled: true, deliveryFee: 0, minimumOrder: 0, taxRateBps: 0, deliveryPincodes: [] });
+  const [settingsDirty, setSettingsDirty] = useState(false);
+  const settingsDirtyRef = useRef(false);
   const [product, setProduct] = useState(blankProduct());
   const [editingId, setEditingId] = useState("");
   const [imageFile, setImageFile] = useState(null);
@@ -57,7 +59,7 @@ export default function Admin() {
       if (!menuResponse.ok || !ordersResponse.ok || !settingsResponse.ok) throw new Error(menuData.error || orderData.error || settingsData.error || "Admin data could not be loaded.");
       setItems(menuData.items || []);
       setOrders(orderData.orders || []);
-      setSettings((current) => ({ ...current, ...(settingsData.settings || {}) }));
+      if (!settingsDirtyRef.current) setSettings((current) => ({ ...current, ...(settingsData.settings || {}) }));
     } catch (loadError) {
       setError(loadError.message || "Admin data could not be loaded.");
     } finally {
@@ -86,12 +88,12 @@ export default function Admin() {
     return createOrderEventSubscription({
       onConnectionChange: (connected) => {
         setLiveConnected(connected);
-        if (connected) void load();
+        if (connected) void refreshOrders().catch((error) => setError(error.message));
       },
       onEvent: (event) => {
         const message = orderEventMessage(event, { isAdmin: true });
         setNotice(message);
-        void load();
+        void refreshOrders().catch((error) => setError(error.message));
         if (globalThis.Notification?.permission === "granted" && document.hidden) {
           try { new globalThis.Notification("King Vadapav", { body: message, tag: event.order?.id || event.type }); } catch { /* Keep the in-page alert if desktop alerts fail. */ }
         }
@@ -104,7 +106,7 @@ export default function Admin() {
         redirectAfterSessionExpired("admin");
       },
     });
-  }, [session?.authenticated, session?.isAdmin, load]);
+  }, [session?.authenticated, session?.isAdmin, refreshOrders]);
 
   useEffect(() => {
     if (!session?.authenticated || !session.isAdmin) return undefined;
@@ -129,7 +131,7 @@ export default function Admin() {
       body: body ? JSON.stringify(body) : undefined,
     });
     const result = await readJson(response);
-    if (!response.ok) throw new Error(result.error || "The change could not be saved.");
+    if (!response.ok) throw Object.assign(new Error(result.error || "The change could not be saved."), { status: response.status, code: result.code });
     return result;
   };
 
@@ -226,10 +228,30 @@ export default function Admin() {
   const saveSettings = async (event) => {
     event.preventDefault(); setBusy(true); setError(""); setNotice("");
     try {
-      await request("/api/admin/settings", "PATCH", settingsFormPayload(settings));
-      setNotice("Store settings saved."); await load();
-    } catch (settingsError) { setError(settingsError.message); }
+      const result = await request("/api/admin/settings", "PATCH", settingsFormPayload(settings));
+      if (result.settings) setSettings(result.settings);
+      settingsDirtyRef.current = false;
+      setSettingsDirty(false);
+      setNotice("Store settings saved.");
+    } catch (settingsError) {
+      if (settingsError.status === 409 && settingsError.code === "SETTINGS_CHANGED") {
+        try {
+          const latest = await request("/api/admin/settings", "GET");
+          setSettings(latest.settings);
+          settingsDirtyRef.current = false;
+          setSettingsDirty(false);
+          setError("Store settings changed in another session. The latest settings are loaded. Review them before saving again.");
+        } catch (reloadError) { setError(`Settings changed. ${reloadError.message} Retry before saving.`); }
+      } else setError(settingsError.message);
+    }
     finally { setBusy(false); }
+  };
+
+  const updateSettings = (draft) => {
+    if (busy) return;
+    settingsDirtyRef.current = true;
+    setSettingsDirty(true);
+    setSettings(draft);
   };
 
   const logOut = async () => {
@@ -280,12 +302,13 @@ export default function Admin() {
       </form></section>}
 
       {section === "settings" && <section className="admin-section"><form className="admin-form admin-settings" onSubmit={saveSettings}><p className="eyebrow eyebrow--dark">STORE CONFIGURATION</p><h2>Delivery settings</h2>
-        <label className="admin-switch"><input type="checkbox" checked={Boolean(settings.isOpen)} onChange={(event) => setSettings({ ...settings, isOpen: event.target.checked })} /><span><b>Accept orders</b><small>Closing the store prevents checkout but keeps the menu visible.</small></span></label>
-        <label className="admin-switch"><input type="checkbox" checked={Boolean(settings.customerOrderingEnabled)} onChange={(event) => setSettings({ ...settings, customerOrderingEnabled: event.target.checked })} /><span><b>Customer ordering</b><small>When disabled, customers can save and print a priced order without delivery or COD.</small></span></label>
-        <label>Delivery fee (₹)<input type="number" min="0" max="5000" step="0.01" value={settings.deliveryFee} onChange={(event) => setSettings({ ...settings, deliveryFee: event.target.value })} /></label>
-        <label>Minimum order (₹)<input type="number" min="0" max="50000" step="0.01" value={settings.minimumOrder} onChange={(event) => setSettings({ ...settings, minimumOrder: event.target.value })} /></label>
-        <label>Tax rate (%)<input type="number" min="0" max="28" step="0.01" value={Number(settings.taxRateBps || 0) / 100} onChange={(event) => setSettings({ ...settings, taxRateBps: taxRateInputToBps(event.target.value) })} /></label>
-        <label>Delivery PIN codes <small>Leave empty to allow all areas, or separate PINs with commas.</small><textarea placeholder="332404, 302001" value={Array.isArray(settings.deliveryPincodes) ? settings.deliveryPincodes.join(", ") : settings.deliveryPincodes} onChange={(event) => setSettings({ ...settings, deliveryPincodes: event.target.value })} /></label>
+        {settingsDirty && <p role="status">You have unsaved settings changes.</p>}
+        <label className="admin-switch"><input disabled={busy} type="checkbox" checked={Boolean(settings.isOpen)} onChange={(event) => updateSettings({ ...settings, isOpen: event.target.checked })} /><span><b>Accept orders</b><small>Closing the store prevents checkout but keeps the menu visible.</small></span></label>
+        <label className="admin-switch"><input disabled={busy} type="checkbox" checked={Boolean(settings.customerOrderingEnabled)} onChange={(event) => updateSettings({ ...settings, customerOrderingEnabled: event.target.checked })} /><span><b>Customer ordering</b><small>When disabled, customers can save and print a priced order without delivery or COD.</small></span></label>
+        <label>Delivery fee (₹)<input disabled={busy} type="number" min="0" max="5000" step="0.01" value={settings.deliveryFee} onChange={(event) => updateSettings({ ...settings, deliveryFee: event.target.value })} /></label>
+        <label>Minimum order (₹)<input disabled={busy} type="number" min="0" max="50000" step="0.01" value={settings.minimumOrder} onChange={(event) => updateSettings({ ...settings, minimumOrder: event.target.value })} /></label>
+        <label>Tax rate (%)<input disabled={busy} type="number" min="0" max="28" step="0.01" value={Number(settings.taxRateBps || 0) / 100} onChange={(event) => updateSettings({ ...settings, taxRateBps: taxRateInputToBps(event.target.value) })} /></label>
+        <label>Delivery PIN codes <small>Leave empty to allow all areas, or separate PINs with commas.</small><textarea disabled={busy} placeholder="332404, 302001" value={Array.isArray(settings.deliveryPincodes) ? settings.deliveryPincodes.join(", ") : settings.deliveryPincodes} onChange={(event) => updateSettings({ ...settings, deliveryPincodes: event.target.value })} /></label>
         <button className="button button--green" type="submit" disabled={busy}>{busy ? "Saving…" : "Save delivery settings"} →</button>
       </form></section>}
     </main>

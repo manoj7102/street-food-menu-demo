@@ -62,3 +62,69 @@ test("production server serves the built Vite pages and forwards API requests", 
   assert.deepEqual(JSON.parse((await request("/api/health")).body), { ok: true });
   assert.equal((await request("/missing.js")).status, 404);
 });
+
+function canonicalHandlerRequest({ url = "/", method = "GET", host = "legacy-menu.onrender.com", forwardedHost } = {}) {
+  let apiCalls = 0;
+  const handleRequest = createApplicationRequestHandler({
+    canonicalOrigin: "https://king-vadapav.onrender.com",
+    production: true,
+    handleApi: (_request, response) => {
+      apiCalls += 1;
+      response.writeHead(200, {});
+      response.end("api");
+    },
+  });
+  const result = { status: 0, headers: {}, body: "" };
+  return handleRequest({ url, method, headers: { host, "x-forwarded-host": forwardedHost } }, {
+    setHeader(name, value) { result.headers[name] = value; },
+    writeHead(status, headers) { result.status = status; Object.assign(result.headers, headers); },
+    end(body = "") { result.body = String(body); },
+  }).then(() => ({ ...result, apiCalls }));
+}
+
+test("legacy browser GET and HEAD requests redirect to the fixed canonical origin with path and query", async () => {
+  for (const method of ["GET", "HEAD"]) {
+    const result = await canonicalHandlerRequest({ url: "/login.html?next=admin", method });
+    assert.equal(result.status, 308);
+    assert.equal(result.headers.location, "https://king-vadapav.onrender.com/login.html?next=admin");
+    assert.equal(result.body, "");
+    assert.equal(result.apiCalls, 0);
+  }
+});
+
+test("legacy API requests fail closed without forwarding writes or streaming across services", async () => {
+  for (const method of ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"]) {
+    const result = await canonicalHandlerRequest({ url: "/api/orders", method });
+    assert.equal(result.status, 421);
+    assert.equal(result.apiCalls, 0);
+    assert.equal(result.headers.location, undefined);
+    assert.equal(JSON.parse(result.body).error, "Open https://king-vadapav.onrender.com to continue.");
+  }
+});
+
+test("both services retain health checks and only the canonical Host can use the API", async () => {
+  const health = await canonicalHandlerRequest({ url: "/api/health" });
+  assert.equal(health.status, 200);
+  assert.equal(health.apiCalls, 1);
+  const canonical = await canonicalHandlerRequest({ url: "/api/orders", method: "POST", host: "king-vadapav.onrender.com" });
+  assert.equal(canonical.status, 200);
+  assert.equal(canonical.apiCalls, 1);
+  const spoofed = await canonicalHandlerRequest({ url: "/api/orders", method: "POST", forwardedHost: "king-vadapav.onrender.com" });
+  assert.equal(spoofed.status, 421);
+  assert.equal(spoofed.apiCalls, 0);
+});
+
+test("canonical redirects cannot be turned into an open redirect and never replay unsafe methods", async () => {
+  const result = await canonicalHandlerRequest({ url: "//attacker.example/login.html?next=https://attacker.example" });
+  assert.equal(result.status, 308);
+  assert.equal(new URL(result.headers.location).origin, "https://king-vadapav.onrender.com");
+  const write = await canonicalHandlerRequest({ url: "/login.html", method: "POST" });
+  assert.equal(write.status, 421);
+  assert.equal(write.headers.location, undefined);
+});
+
+test("canonical origin configuration rejects credentials, paths and non-HTTPS URLs", () => {
+  for (const canonicalOrigin of ["http://menu.example", "https://user:password@menu.example", "https://menu.example/path", "https://menu.example/?x=1", "not-a-url"]) {
+    assert.throws(() => createApplicationRequestHandler({ handleApi() {}, canonicalOrigin }), /CANONICAL_ORIGIN/);
+  }
+});

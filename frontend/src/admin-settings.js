@@ -4,6 +4,7 @@ export function taxRateInputToBps(value) {
 
 export function settingsFormPayload(settings) {
   return {
+    revision: settings.revision,
     isOpen: Boolean(settings.isOpen),
     customerOrderingEnabled: Boolean(settings.customerOrderingEnabled),
     deliveryFee: Number(settings.deliveryFee),

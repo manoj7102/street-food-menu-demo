@@ -35,4 +35,22 @@ public final class AndroidPrintRequestTest {
             request.evaluate("https://king-vadapav.onrender.com/", "Enter your name")
         );
     }
+
+    @Test
+    public void nullPrintJobReportsFailureInsteadOfPrintingSuccess() {
+        assertEquals("failed", AndroidPrintRequest.launch(() -> null));
+    }
+
+    @Test
+    public void createdPrintJobReportsPrintingSuccess() {
+        Object createdJob = new Object();
+        assertEquals("printed", AndroidPrintRequest.launch(() -> createdJob));
+    }
+
+    @Test
+    public void printLaunchExceptionReportsFailure() {
+        assertEquals("failed", AndroidPrintRequest.launch(() -> {
+            throw new IllegalStateException("Print service unavailable");
+        }));
+    }
 }

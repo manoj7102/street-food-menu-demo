@@ -91,11 +91,38 @@ async function serveStatic(request, response, staticRoot, production = false) {
   }
 }
 
-export function createApplicationRequestHandler({ handleApi, staticRoot = defaultStaticRoot, production = process.env.NODE_ENV === "production" }) {
+export function createApplicationRequestHandler({ handleApi, staticRoot = defaultStaticRoot, production = process.env.NODE_ENV === "production", canonicalOrigin = process.env.CANONICAL_ORIGIN }) {
   if (typeof handleApi !== "function") throw new TypeError("createApplicationServer requires an API handler.");
+  let canonical;
+  if (canonicalOrigin) {
+    try {
+      canonical = new URL(canonicalOrigin);
+      if (canonical.protocol !== "https:" || canonical.username || canonical.password
+          || canonical.pathname !== "/" || canonical.search || canonical.hash) throw new Error();
+    } catch {
+      throw new TypeError("CANONICAL_ORIGIN must be an HTTPS origin without credentials, a path, query, or fragment.");
+    }
+  }
   return async (request, response) => {
-    const pathname = new URL(request.url, "http://localhost").pathname;
-    if (pathname.startsWith("/api/")) {
+    const requestedUrl = new URL(request.url, "http://localhost");
+    const pathname = requestedUrl.pathname;
+    const isApi = pathname === "/api" || pathname.startsWith("/api/");
+    const isRead = request.method === "GET" || request.method === "HEAD";
+    // Host comes from Render's request, never from an arbitrary forwarded-host header.
+    // Health checks must continue to work on the retained legacy service.
+    if (canonical && request.headers.host?.toLowerCase() !== canonical.host.toLowerCase()
+        && !(pathname === "/api/health" && isRead)) {
+      const securityHeaders = browserSecurityHeaders(production);
+      if (!isApi && isRead) {
+        response.writeHead(308, { ...securityHeaders, location: `${canonical.origin}${pathname}${requestedUrl.search}`, "cache-control": "no-store" });
+        response.end();
+      } else {
+        response.writeHead(421, { ...securityHeaders, "content-type": "application/json; charset=utf-8", "cache-control": "no-store" });
+        response.end(JSON.stringify({ error: `Open ${canonical.origin} to continue.` }));
+      }
+      return;
+    }
+    if (isApi) {
       for (const [name, value] of Object.entries(browserSecurityHeaders(production))) response.setHeader?.(name, value);
       return handleApi(request, response);
     }

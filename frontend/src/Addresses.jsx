@@ -35,6 +35,7 @@ export default function Addresses() {
   const [saving, setSaving] = useState(false);
   const [error, setError] = useState("");
   const [notice, setNotice] = useState("");
+  const [loadAttempt, setLoadAttempt] = useState(0);
 
   const loginUrl = useMemo(() => {
     const params = new URLSearchParams({ next: "addresses" });
@@ -62,17 +63,20 @@ export default function Addresses() {
     document.body.classList.add("account-page");
     let active = true;
     const load = async () => {
+      setLoading(true);
+      setError("");
       try {
         const response = await fetch("/api/session", { credentials: "same-origin", cache: "no-store" });
-        const session = response.ok ? await readJson(response) : {};
+        const session = await readJson(response);
         if (!active) return;
+        if (response.status !== 401 && !response.ok) throw new Error(session.error || "Your account could not be loaded. Please try again.");
         if (!session.authenticated || !session.customer) {
           redirectToLogin();
           return;
         }
         setCustomer(session.customer);
         const saved = await loadAddresses();
-        if (active && openNewAddress) setAddressEditor(emptyAddress(session.customer, saved.length === 0));
+        if (active && openNewAddress) setAddressEditor((current) => current || emptyAddress(session.customer, saved.length === 0));
       } catch (loadError) {
         if (active) setError(loadError.message || "Your account could not be loaded. Please try again.");
       } finally {
@@ -84,7 +88,7 @@ export default function Addresses() {
       active = false;
       document.body.classList.remove("account-page");
     };
-  }, [loadAddresses, openNewAddress, redirectToLogin]);
+  }, [loadAddresses, openNewAddress, redirectToLogin, loadAttempt]);
 
   useEffect(() => {
     if (!notice) return undefined;
@@ -190,13 +194,13 @@ export default function Addresses() {
           <a className="is-active" href="addresses.html" aria-current="page">Addresses</a>
         </nav>
 
+        {error && <p className="form-error" role="alert">{error} <button type="button" onClick={() => setLoadAttempt((attempt) => attempt + 1)}>Retry loading addresses</button></p>}
         {loading ? <p className="order-history__empty">Loading your addresses…</p> : customer && <div className="address-book">
           <div className="address-book__top">
             <p>Saved for <b>{customer.phone}</b>. Addresses are private to your account.</p>
             <button className="button button--green" type="button" onClick={startNewAddress}>+ Add address</button>
           </div>
           {returnToCheckout && <div className="address-return-banner"><span>Choose or add an address, then return to your checkout.</span><a className="button button--dark" href="index.html?continue=checkout#menu">Return to checkout <span>→</span></a></div>}
-          {error && <p className="form-error" role="alert">{error}</p>}
           {addressEditor && <form className="address-form" onSubmit={saveAddress}>
             <div className="address-form__heading"><h2>{addressEditor.id ? "Edit address" : "New address"}</h2><button type="button" onClick={() => { setAddressEditor(null); setError(""); }}>Cancel</button></div>
             <div className="address-form__grid">
@@ -211,7 +215,7 @@ export default function Addresses() {
             <label className="address-default"><input type="checkbox" checked={Boolean(addressEditor.isDefault)} onChange={(event) => setAddressEditor({ ...addressEditor, isDefault: event.target.checked })} /> Make this my default delivery address</label>
             <button className="button button--green" type="submit" disabled={saving}>{saving ? "Saving…" : "Save address"}</button>
           </form>}
-          {!addresses.length && !addressEditor ? <p className="order-history__empty">No saved addresses yet. Add one before checkout.</p> : <div className="address-grid">{addresses.map((address) => <article className="saved-address" key={address.id}>
+          {!addresses.length && !addressEditor ? (!error && <p className="order-history__empty">No saved addresses yet. Add one before checkout.</p>) : <div className="address-grid">{addresses.map((address) => <article className="saved-address" key={address.id}>
             <div className="saved-address__top"><strong>{address.label}</strong>{address.isDefault && <span>Default</span>}</div>
             <b>{address.fullName}</b>
             <p>{[address.line1, address.line2, address.city, address.state, address.postalCode].filter(Boolean).join(", ")}</p>

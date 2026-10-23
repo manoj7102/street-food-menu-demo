@@ -20,6 +20,14 @@ if (parsedWebOrigin.scheme != "https" || !parsedWebOrigin.host || parsedWebOrigi
     throw new GradleException("KING_VADAPAV_WEB_ORIGIN must be an HTTPS origin without credentials, a path, query, or fragment.")
 }
 
+def releaseSigning = [
+    storePath: System.getenv("KING_VADAPAV_ANDROID_KEYSTORE_PATH"),
+    storePassword: System.getenv("KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD"),
+    keyAlias: System.getenv("KING_VADAPAV_ANDROID_KEY_ALIAS"),
+    keyPassword: System.getenv("KING_VADAPAV_ANDROID_KEY_PASSWORD")
+]
+def hasReleaseSigning = releaseSigning.values().every { it != null && !it.isEmpty() }
+
 android {
     namespace "com.kingvadapav.app"
     compileSdk 35
@@ -43,12 +51,34 @@ android {
         targetCompatibility JavaVersion.VERSION_17
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            directDistribution {
+                storeFile file(releaseSigning.storePath)
+                storePassword releaseSigning.storePassword
+                keyAlias releaseSigning.keyAlias
+                keyPassword releaseSigning.keyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
+            debuggable false
+            if (hasReleaseSigning) signingConfig signingConfigs.directDistribution
             minifyEnabled true
             shrinkResources true
             proguardFiles getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro"
         }
+    }
+}
+
+// Fail closed instead of accidentally distributing an unsigned release APK.
+gradle.taskGraph.whenReady { graph ->
+    if (!hasReleaseSigning && graph.allTasks.any {
+        it.project == project && (it.name in ["assembleRelease", "packageRelease", "bundleRelease", "installRelease"])
+    }) {
+        throw new GradleException("Release signing requires KING_VADAPAV_ANDROID_KEYSTORE_PATH, KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD, KING_VADAPAV_ANDROID_KEY_ALIAS, and KING_VADAPAV_ANDROID_KEY_PASSWORD in the environment.")
     }
 }
 

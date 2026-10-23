@@ -2,8 +2,52 @@ import assert from "node:assert/strict";
 import { EventEmitter } from "node:events";
 import { test } from "node:test";
 import { OrderEventBroker } from "../src/order-events.js";
+import { createHttpApiHandler } from "../src/api.js";
 
 const TEST_MENU_PNG = Buffer.from("iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAusB9Wl2pYcAAAAASUVORK5CYII=", "base64");
+
+test("malformed percent-encoded cookies are ignored during session authentication", async (t) => {
+  const api = await startApi(t);
+  const response = await api.fetch("/api/session", { headers: { Cookie: "street_food_session=%E0%A4%A" } });
+  assert.equal(response.status, 200);
+  assert.equal((await response.json()).authenticated, false);
+});
+
+test("HTTP event requests contain malformed cookies and session lookup errors", async (t) => {
+  const api = await startApi(t);
+  const handler = createHttpApiHandler({ repository: api.repository, env: { OTP_SECRET: "test-secret" } });
+  for (const [cookie, status] of [["street_food_session=%E0%A4%A", 401], ["street_food_session=valid", 500]]) {
+    api.repository.findSession = async () => { throw new Error("private database details"); };
+    const response = {
+      writeHead(value) { this.status = value; },
+      end(body) { this.body = JSON.parse(body); },
+    };
+    await assert.doesNotReject(handler({ method: "GET", url: "/api/events", headers: { cookie } }, response));
+    assert.equal(response.status, status);
+    assert.equal(typeof response.body.error, "string");
+    assert.doesNotMatch(response.body.error, /private database/);
+  }
+});
+
+test("HTTP event setup failures close streams whose headers were already sent", async () => {
+  const handler = createHttpApiHandler({
+    env: { OTP_SECRET: "test-secret" },
+    repository: { async findSession() { return { customer: { id: "customer-1" } }; } },
+    eventBroker: { subscribe() { throw new Error("broker unavailable"); } },
+  });
+  const response = {
+    headersSent: false,
+    ended: false,
+    writeHead() {
+      assert.equal(this.headersSent, false, "headers must not be sent a second time");
+      this.headersSent = true;
+    },
+    write() {},
+    end() { this.ended = true; },
+  };
+  await assert.doesNotReject(handler({ method: "GET", url: "/api/events", headers: { cookie: "street_food_session=valid" } }, response));
+  assert.equal(response.ended, true);
+});
 
 class MemoryRepository {
   constructor() {
@@ -62,7 +106,11 @@ class MemoryRepository {
     return this.addresses.delete(id);
   }
   async getRestaurantSettings() { return this.settings; }
-  async updateRestaurantSettings(settings) { this.settings = settings; return settings; }
+  async updateRestaurantSettings(settings, expectedRevision) {
+    if (expectedRevision !== undefined && expectedRevision !== (this.settings?.revision || 0)) return null;
+    this.settings = { ...settings, revision: (this.settings?.revision || 0) + 1 };
+    return this.settings;
+  }
   async listAllOrders() { return [...this.orders.values()]; }
   async recordAudit(entry) { this.auditLog.push(entry); }
   async createOtpChallenge(challenge) { this.challenges.set(challenge.phone, challenge); }
@@ -261,6 +309,79 @@ test("GET /api/menu returns the current menu records", async (t) => {
   assert.deepEqual(await response.json(), { items: api.repository.menu.map(({ pricePaise, ...item }) => ({ ...item, price: pricePaise / 100, availableForOrder: true })) });
 });
 
+test("partial menu edits preserve a concurrent archive and availability change", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  Object.assign(api.repository.menu[0], { active: true, availableForOrder: true });
+  api.repository.listAllMenuItems = async () => api.repository.menu.map((item) => ({ ...item }));
+  const update = api.repository.updateMenuItem.bind(api.repository);
+  api.repository.updateMenuItem = async (id, changes) => {
+    Object.assign(api.repository.menu[0], { active: false, availableForOrder: false });
+    return update(id, changes);
+  };
+  const response = await api.fetch("/api/admin/menu/tea", {
+    method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ name: "Masala Tea" }),
+  });
+  assert.equal(response.status, 200);
+  const { item } = await response.json();
+  assert.equal(item.name, "Masala Tea");
+  assert.equal(item.active, false);
+  assert.equal(item.availableForOrder, false);
+});
+
+test("menu prices reject fractional paise on create and update while accepting two decimals", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  for (const price of [0.001, 0.004, 1.001, 1.005, "2.999"]) {
+    for (const [path, method] of [["/api/admin/menu", "POST"], ["/api/admin/menu/tea", "PATCH"]]) {
+      const response = await api.fetch(path, {
+        method, headers: { Cookie: cookie, "Content-Type": "application/json" },
+        body: JSON.stringify({ name: "Masala Tea", category: "drinks", price }),
+      });
+      assert.equal(response.status, 400, `${method} must reject ${price}`);
+    }
+  }
+  for (const price of [0.01, 1.1, 19.99, "20.10"]) {
+    const response = await api.fetch("/api/admin/menu/tea", {
+      method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ price }),
+    });
+    assert.equal(response.status, 200);
+    assert.equal((await response.json()).item.price, Number(price));
+  }
+});
+
+test("saved addresses reject formatted addresses above the checkout 300-character limit", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  const address = { label: "Home", fullName: "Manoj", line1: "a".repeat(120), line2: "b".repeat(120), city: "c".repeat(44), state: "RJ", postalCode: "332404" };
+  const save = (path, method, body) => api.fetch(path, {
+    method, headers: { Cookie: cookie, "Content-Type": "application/json" }, body: JSON.stringify(body),
+  });
+  // 120 + 120 + 44 + 2 + 6 characters, plus four comma-space separators = 300.
+  const accepted = await save("/api/addresses", "POST", address);
+  assert.equal(accepted.status, 201);
+  const saved = (await accepted.json()).address;
+  const rejectedCreate = await save("/api/addresses", "POST", { ...address, city: "c".repeat(45) });
+  assert.equal(rejectedCreate.status, 400);
+  assert.match((await rejectedCreate.json()).error, /300/);
+  const rejectedEdit = await save(`/api/addresses/${saved.id}`, "PATCH", { city: "c".repeat(45) });
+  assert.equal(rejectedEdit.status, 400);
+  assert.equal(api.repository.addresses.get(saved.id).city.length, 44);
+});
+
+test("checkout explains the 30-distinct-item limit for an oversized cart", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  const response = await api.fetch("/api/orders", {
+    method: "POST", headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ customerName: "Manoj", deliveryAddress: "Ward 13, Sikar, Rajasthan", items: Array.from({ length: 31 }, (_, index) => ({ id: `item-${index}`, quantity: 1 })) }),
+  });
+  assert.equal(response.status, 400);
+  assert.match((await response.json()).error, /30/);
+});
+
 test("only the allowlisted customer can manage products, and unavailable products stay public", async (t) => {
   const api = await startApi(t);
   const guest = await api.fetch("/api/admin/menu");
@@ -381,15 +502,17 @@ test("admin can manage store settings and see orders, but ordinary sessions cann
   const updated = await api.fetch("/api/admin/settings", {
     method: "PATCH",
     headers: { Cookie: adminCookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ isOpen: false, customerOrderingEnabled: false, deliveryFee: 25, minimumOrder: 100, taxRateBps: 500, deliveryPincodes: ["332404", "302001"] }),
+    body: JSON.stringify({ revision: 0, isOpen: false, customerOrderingEnabled: false, deliveryFee: 25, minimumOrder: 100, taxRateBps: 500, deliveryPincodes: ["332404", "302001"] }),
   });
   assert.equal(updated.status, 200);
   assert.deepEqual((await updated.json()).settings, {
+    revision: 1,
     isOpen: false, customerOrderingEnabled: false, deliveryFee: 25, minimumOrder: 100, taxRateBps: 500, deliveryPincodes: ["332404", "302001"],
   });
 
   const publicSettings = await api.fetch("/api/store");
   assert.deepEqual((await publicSettings.json()).settings, {
+    revision: 1,
     isOpen: false, customerOrderingEnabled: false, deliveryFee: 25, minimumOrder: 100, taxRateBps: 500, deliveryPincodes: ["332404", "302001"],
     updatedAt: api.repository.settings.updatedAt,
   });
@@ -398,7 +521,7 @@ test("admin can manage store settings and see orders, but ordinary sessions cann
 
   const reopened = await api.fetch("/api/admin/settings", {
     method: "PATCH", headers: { Cookie: adminCookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ isOpen: true, customerOrderingEnabled: true, minimumOrder: 0, deliveryFee: 0, taxRateBps: 0, deliveryPincodes: [] }),
+    body: JSON.stringify({ revision: 1, isOpen: true, customerOrderingEnabled: true, minimumOrder: 0, deliveryFee: 0, taxRateBps: 0, deliveryPincodes: [] }),
   });
   assert.equal(reopened.status, 200);
   const newOrder = await api.fetch("/api/orders", {
@@ -414,6 +537,47 @@ test("admin can manage store settings and see orders, but ordinary sessions cann
   assert.equal((await advanced.json()).order.status, "Preparing");
 });
 
+test("settings responses expose revision zero and PATCH requires an integer revision", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  for (const path of ["/api/store", "/api/admin/settings"]) {
+    const response = await api.fetch(path, { headers: { Cookie: cookie } });
+    assert.equal((await response.json()).settings.revision, 0);
+  }
+  for (const revision of [undefined, null, "0", 0.5, -1]) {
+    const response = await api.fetch("/api/admin/settings", {
+      method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" },
+      body: JSON.stringify({ isOpen: false, revision }),
+    });
+    assert.equal(response.status, 400);
+  }
+  assert.equal(api.repository.settings, null);
+});
+
+test("concurrent settings edits reject the stale revision and return fresh settings", async (t) => {
+  const api = await startApi(t);
+  const cookie = await login(api);
+  const responses = await Promise.all([false, true].map((isOpen) => api.fetch("/api/admin/settings", {
+    method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ isOpen, revision: 0 }),
+  })));
+  assert.deepEqual(responses.map((response) => response.status).sort(), [200, 409]);
+  const winner = await responses.find((response) => response.status === 200).json();
+  const conflict = await responses.find((response) => response.status === 409).json();
+  assert.equal(winner.settings.revision, 1);
+  assert.equal(conflict.code, "SETTINGS_CHANGED");
+  assert.equal(conflict.settings.revision, 1);
+  assert.equal(conflict.settings.isOpen, winner.settings.isOpen);
+  assert.equal(api.repository.auditLog.length, 1);
+
+  const stale = await api.fetch("/api/admin/settings", {
+    method: "PATCH", headers: { Cookie: cookie, "Content-Type": "application/json" },
+    body: JSON.stringify({ deliveryFee: 99, revision: 0 }),
+  });
+  assert.equal(stale.status, 409);
+  assert.equal((await stale.json()).settings.deliveryFee, 0);
+});
+
 test("store settings default customer ordering to enabled and reject a non-boolean toggle", async (t) => {
   const api = await startApi(t);
   const defaults = await api.fetch("/api/store");
@@ -424,7 +588,7 @@ test("store settings default customer ordering to enabled and reject a non-boole
   const invalid = await api.fetch("/api/admin/settings", {
     method: "PATCH",
     headers: { Cookie: adminCookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ customerOrderingEnabled: "false" }),
+    body: JSON.stringify({ revision: 0, customerOrderingEnabled: "false" }),
   });
   assert.equal(invalid.status, 400);
   assert.deepEqual(await invalid.json(), { error: "Customer ordering must be enabled or disabled." });
@@ -602,7 +766,7 @@ test("checkout applies store delivery rules and server-calculated fees", async (
   await api.fetch("/api/admin/settings", {
     method: "PATCH",
     headers: { Cookie: adminCookie, "Content-Type": "application/json" },
-    body: JSON.stringify({ deliveryFee: 25, minimumOrder: 20, taxRateBps: 500, deliveryPincodes: ["332404"] }),
+    body: JSON.stringify({ revision: 0, deliveryFee: 25, minimumOrder: 20, taxRateBps: 500, deliveryPincodes: ["332404"] }),
   });
   const addressResponse = await api.fetch("/api/addresses", {
     method: "POST",

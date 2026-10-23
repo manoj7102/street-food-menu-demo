@@ -1,5 +1,5 @@
 services:
-  # Keep the original hostname working during the URL migration.
+  # Retain the original service for health checks and canonical browser redirects.
   - type: web
     name: king-vadapav-legacy
     runtime: node
@@ -12,6 +12,8 @@ services:
     autoDeployTrigger: checksPass
     envVars:
       - fromGroup: king-vadapav-production
+      - key: CANONICAL_ORIGIN
+        value: https://king-vadapav.onrender.com
 
   # A new service is required because Render hostnames cannot be renamed in place.
   - type: web
@@ -26,3 +28,5 @@ services:
     autoDeployTrigger: checksPass
     envVars:
       - fromGroup: king-vadapav-production
+      - key: CANONICAL_ORIGIN
+        value: https://king-vadapav.onrender.com

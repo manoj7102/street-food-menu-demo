@@ -10,6 +10,7 @@ test("tax percentage input is stored in basis points without a hidden second fie
 
 test("admin settings payload includes customer ordering mode and normalized PIN codes", () => {
   assert.deepEqual(settingsFormPayload({
+    revision: 3,
     isOpen: true,
     customerOrderingEnabled: false,
     deliveryFee: "25",
@@ -17,6 +18,7 @@ test("admin settings payload includes customer ordering mode and normalized PIN 
     taxRateBps: "500",
     deliveryPincodes: "332404, 302001\n332404",
   }), {
+    revision: 3,
     isOpen: true,
     customerOrderingEnabled: false,
     deliveryFee: 25,

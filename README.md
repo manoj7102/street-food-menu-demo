@@ -45,7 +45,7 @@ npm run seed   # idempotently seed/backfill the menu in MongoDB
 npm run android:sync # build and copy the frontend into the Android project
 ```
 
-The Android source uses the same responsive frontend, packages an offline menu shell, and sends live `/api/*` requests to the HTTPS production service. See [Android build instructions](android/README.md) for local requirements, the configurable production origin, and the debug APK workflow.
+The Android source uses the same responsive frontend, packages an offline menu shell, and sends live `/api/*` requests to `https://king-vadapav.onrender.com`. WebView remote debugging is disabled even in debug APKs. See [Android build instructions](android/README.md) for local requirements and the debug workflow. The manual signed-release workflow requires GitHub Actions secrets named `KING_VADAPAV_ANDROID_KEYSTORE_BASE64`, `KING_VADAPAV_ANDROID_KEYSTORE_PASSWORD`, `KING_VADAPAV_ANDROID_KEY_ALIAS`, and `KING_VADAPAV_ANDROID_KEY_PASSWORD`. It produces a verified direct-distribution APK only after those secrets are configured and the workflow succeeds; no signing key or password belongs in Git.
 
 The backend also seeds the 37 menu items from `frontend/public/menu.json` when it starts. Existing prices and availability set by an administrator are preserved; missing local image paths are backfilled.
 
@@ -87,4 +87,4 @@ Order events update connected customer and admin pages immediately. These are pr
 
 Orders use **cash on delivery**. Online payment collection is intentionally excluded: there is no payment gateway, card form, payment webhook, or stored payment credential.
 
-See [Atlas and Render setup](docs/deploy-atlas-render.md) for production configuration. Image provenance is documented in [frontend/PHOTO_CREDITS.md](frontend/PHOTO_CREDITS.md).
+The Render Blueprint retains both services but directs browser traffic to `https://king-vadapav.onrender.com`; old-host API calls fail safely instead of splitting live events across services. Create the external `king-vadapav-production` environment group and its secrets before applying the Blueprint. The Free plan is suited to demos, sleeps when idle, and shares a monthly runtime allowance across services. Keep the canonical app at one instance while SSE uses an in-process broker. See [Atlas and Render setup](docs/deploy-atlas-render.md) for configuration and limits. Image provenance is documented in [frontend/PHOTO_CREDITS.md](frontend/PHOTO_CREDITS.md).

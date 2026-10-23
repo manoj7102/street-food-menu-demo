@@ -41,7 +41,10 @@ function isAttemptRecord(value) {
     && value.fingerprint.length > 0;
 }
 
-export function createCheckoutAttemptTracker({ storage = globalThis.localStorage, generateKey = defaultGenerateKey } = {}) {
+export function createCheckoutAttemptTracker({ storage, generateKey = defaultGenerateKey } = {}) {
+  if (storage === undefined) {
+    try { storage = globalThis.localStorage; } catch { storage = null; }
+  }
   let memoryAttempt = null;
 
   const readStoredAttempt = () => {

@@ -24,6 +24,7 @@ import android.webkit.WebResourceRequest;
 import android.webkit.WebResourceResponse;
 import android.webkit.WebSettings;
 import android.webkit.WebView;
+import org.json.JSONObject;
 
 public final class MainActivity extends Activity {
     private static final int FILE_CHOOSER_REQUEST = 7102;
@@ -31,6 +32,8 @@ public final class MainActivity extends Activity {
     private WebView webView;
     private ValueCallback<Uri[]> pendingFileChooser;
     private AndroidPrintRequest printRequest;
+    private BackNavigationRequest backRequest;
+    private boolean backRequestPending;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -51,6 +54,7 @@ public final class MainActivity extends Activity {
         setContentView(R.layout.activity_main);
         webView = findViewById(R.id.web_view);
         printRequest = new AndroidPrintRequest(new TrustedOrigin(BuildConfig.WEB_ORIGIN));
+        backRequest = new BackNavigationRequest(new TrustedOrigin(BuildConfig.WEB_ORIGIN));
         applyAndroid15Insets(webView);
         configureWebView(webView);
         webView.setWebViewClient(webViewClient);
@@ -61,17 +65,19 @@ public final class MainActivity extends Activity {
         }
     }
 
-    private void openPrintDialog(WebView printableView) {
+    private String openPrintDialog(WebView printableView) {
         if (isFinishing() || isDestroyed()
             || !getPackageManager().hasSystemFeature(PackageManager.FEATURE_PRINTING)) {
-            return;
+            return "unsupported";
         }
         PrintManager printManager = (PrintManager) getSystemService(Context.PRINT_SERVICE);
-        if (printManager == null) return;
+        if (printManager == null) return "unsupported";
 
         String jobName = getString(R.string.print_job_name);
-        PrintDocumentAdapter document = printableView.createPrintDocumentAdapter(jobName);
-        printManager.print(jobName, document, new PrintAttributes.Builder().build());
+        return AndroidPrintRequest.launch(() -> {
+            PrintDocumentAdapter document = printableView.createPrintDocumentAdapter(jobName);
+            return printManager.print(jobName, document, new PrintAttributes.Builder().build());
+        });
     }
 
     private void applyAndroid15Insets(WebView view) {
@@ -113,7 +119,7 @@ public final class MainActivity extends Activity {
         CookieManager cookies = CookieManager.getInstance();
         cookies.setAcceptCookie(true);
         cookies.setAcceptThirdPartyCookies(view, false);
-        WebView.setWebContentsDebuggingEnabled(BuildConfig.DEBUG);
+        WebView.setWebContentsDebuggingEnabled(false);
     }
 
     private WebChromeClient createWebChromeClient() {
@@ -131,10 +137,8 @@ public final class MainActivity extends Activity {
                     return super.onJsPrompt(view, url, message, defaultValue, result);
                 }
 
-                result.confirm("");
-                if (decision == AndroidPrintRequest.Decision.PRINT) {
-                    view.post(() -> openPrintDialog(view));
-                }
+                result.confirm(decision == AndroidPrintRequest.Decision.PRINT
+                    ? openPrintDialog(view) : "unsupported");
                 return true;
             }
 
@@ -186,6 +190,24 @@ public final class MainActivity extends Activity {
 
     @Override
     public void onBackPressed() {
+        if (webView != null && backRequest.shouldAskPage(webView.getUrl())) {
+            if (backRequestPending) return;
+            backRequestPending = true;
+            final String requestedUrl = webView.getUrl();
+            webView.evaluateJavascript(BackNavigationRequest.script(JSONObject.quote(BuildConfig.WEB_ORIGIN)), result -> {
+                backRequestPending = false;
+                if (isFinishing() || isDestroyed() || webView == null) return;
+                if (requestedUrl.equals(webView.getUrl())
+                    && backRequest.shouldUseNativeBack(webView.getUrl(), result)) {
+                    useNativeBack();
+                }
+            });
+            return;
+        }
+        useNativeBack();
+    }
+
+    private void useNativeBack() {
         if (webView != null && webView.canGoBack()) {
             webView.goBack();
         } else {
