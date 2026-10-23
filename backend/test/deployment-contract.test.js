@@ -19,3 +19,18 @@ test("Render keeps the old hostname live while creating the King Vadapav service
   assert.doesNotMatch(blueprint, /mongodb\+srv:\/\//, "database credentials must never be committed");
   assert.doesNotMatch(blueprint, /AC[a-f0-9]{20,}/i, "Twilio credentials must never be committed");
 });
+
+test("GitHub workflows use maintained Node 24 action runtimes", async () => {
+  const workflowUrls = [
+    new URL("../../.github/workflows/ci.yml", import.meta.url),
+    new URL("../../.github/workflows/android.yml", import.meta.url),
+    new URL("../../.github/workflows/android-release.yml", import.meta.url),
+  ];
+  const workflows = (await Promise.all(workflowUrls.map((url) => readFile(url, "utf8")))).join("\n");
+
+  assert.doesNotMatch(workflows, /actions\/checkout@v[1-6]\b/);
+  assert.doesNotMatch(workflows, /actions\/setup-node@v[1-6]\b/);
+  assert.doesNotMatch(workflows, /actions\/setup-java@v[1-5]\b/);
+  assert.doesNotMatch(workflows, /actions\/upload-artifact@v[1-6]\b/);
+  assert.doesNotMatch(workflows, /gradle\/actions\/setup-gradle@v[1-5]\b/);
+});
